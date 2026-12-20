@@ -28,7 +28,7 @@
     <a class="fc-kpi" href="{% url 'financial_core_profit_loss' %}"><div class="fc-kpi-label">Operating Expenses</div><div class="fc-kpi-value">CAD {{ summary.operating_expenses|floatformat:2|intcomma }}</div></a>
     <a class="fc-kpi" href="{% url 'financial_core_profit_loss' %}"><div class="fc-kpi-label">Net Profit</div><div class="fc-kpi-value">CAD {{ summary.net_profit|floatformat:2|intcomma }}</div></a>
     <a class="fc-kpi" href="{% url 'financial_core_cash_flow' %}"><div class="fc-kpi-label">Cash</div><div class="fc-kpi-value">CAD {{ summary.cash|floatformat:2|intcomma }}</div></a>
-    <a class="fc-kpi" href="{% url 'financial_bank_reconciliations' %}"><div class="fc-kpi-label">Bank Balance</div><div class="fc-kpi-value">CAD {{ summary.bank_balance|floatformat:2|intcomma }}</div></a>
+    <a class="fc-kpi" href="{% url 'financial_bank_reconciliations' %}"><div class="fc-kpi-label">Bank Ledger Balance</div><div class="fc-kpi-value">CAD {{ summary.bank_balance|floatformat:2|intcomma }}</div><small>Statement verification required.</small></a>
     <a class="fc-kpi" href="{% url 'financial_core_ar_aging' %}"><div class="fc-kpi-label">Money Waiting</div><div class="fc-kpi-value">CAD {{ summary.accounts_receivable|floatformat:2|intcomma }}</div></a>
   </section>
   <div class="fc-split">

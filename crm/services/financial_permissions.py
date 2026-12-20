@@ -558,6 +558,11 @@ def bank_tracking_enabled():
     return getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False)
 
 
+def transfer_receipt_tracking_enabled():
+    from django.conf import settings
+    return bank_tracking_enabled() or getattr(settings, "FINANCIAL_TRANSFER_RECEIPT_TRACKING_ENABLED", False)
+
+
 def bank_choices_for_date(queryset, transaction_date):
     if not bank_tracking_enabled():
         return queryset

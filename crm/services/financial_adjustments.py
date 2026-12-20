@@ -1,10 +1,13 @@
+from decimal import Decimal
+
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
-from crm.models import FinancialAdjustmentRequest, FinancialAuditEvent
+from crm.models import CashBankAccount, FinancialAdjustmentRequest, FinancialAuditEvent
 from crm.services.financial_currency import CurrencySnapshot, money
 from crm.services.financial_journal import (
     JournalLineSpec,
@@ -42,10 +45,48 @@ def _require_text(value, label):
     return value
 
 
+def _validate_bank_opening_proposal(values, actor):
+    """Validate only the new prospective opening proposal; no ledger mutation."""
+    from crm.services.financial_permissions import accessible_financial_sides, PROSPECTIVE_BANK_KEYS, BANK_TRACKING_START
+    after = values.get("after_values") or {}
+    if not after.get("bank_opening_proposal"):
+        if values.get("adjustment_type") == FinancialAdjustmentRequest.TYPE_OPENING and any(
+            getattr(values.get(field), "system_key", None) in PROSPECTIVE_BANK_KEYS
+            for field in ("debit_account", "credit_account")
+        ):
+            raise FinancialAdjustmentError("Use the bank opening form for prospective banks.")
+        return
+    bank = CashBankAccount.objects.select_for_update().select_related("gl_account").filter(
+        pk=after.get("bank_account_id"), side="CA", currency="CAD", kind="BANK",
+        side__in=accessible_financial_sides(actor), gl_account__system_key__in=PROSPECTIVE_BANK_KEYS,
+        gl_account__account_type="ASSET",
+    ).first()
+    if not bank or values.get("side") != "CA" or values.get("currency") != "CAD" or values.get("adjustment_type") != FinancialAdjustmentRequest.TYPE_OPENING:
+        raise FinancialAdjustmentError("Select an authorized prospective Canadian bank opening.")
+    if not values.get("journal_date") or values["journal_date"] < BANK_TRACKING_START:
+        raise FinancialAdjustmentError("Prospective bank openings cannot predate December 20, 2026.")
+    if Decimal(str(values.get("rate_to_cad", 0))) != 1 or Decimal(str(values.get("rate_to_bdt", 0))) <= 0:
+        raise FinancialAdjustmentError("A CAD opening requires CAD rate 1 and an evidenced positive BDT rate.")
+    debit, credit = values.get("debit_account"), values.get("credit_account")
+    if not debit or not credit or bank.gl_account_id not in (debit.pk, credit.pk):
+        raise FinancialAdjustmentError("The opening must use the selected bank asset.")
+    offset = credit if debit.pk == bank.gl_account_id else debit
+    if not offset.is_active or offset.account_type not in ("EQUITY", "LIABILITY"):
+        raise FinancialAdjustmentError("Select an active, accountant-approved opening offset.")
+    amount = money(after.get("statement_balance"))
+    if not amount or abs(amount) != money(values.get("native_amount")) or (amount > 0) != (debit.pk == bank.gl_account_id):
+        raise FinancialAdjustmentError("The journal proposal must match the signed statement balance.")
+    if FinancialAdjustmentRequest.objects.filter(adjustment_type=FinancialAdjustmentRequest.TYPE_OPENING).filter(
+        Q(debit_account_id=bank.gl_account_id) | Q(credit_account_id=bank.gl_account_id)
+    ).exclude(state__in=(FinancialAdjustmentRequest.STATE_REJECTED, FinancialAdjustmentRequest.STATE_REVERSED)).exists():
+        raise FinancialAdjustmentError("An opening proposal already exists for this bank. Review it before creating another.")
+
+
 @transaction.atomic
 def submit_adjustment_request(*, actor, evidence_documents=(), **values):
     if not can_create_financial_adjustment(actor):
         raise FinancialAdjustmentError("You do not have permission to propose financial adjustments.")
+    _validate_bank_opening_proposal(values, actor)
     evidence_documents = tuple(evidence_documents)
     if not evidence_documents:
         raise FinancialAdjustmentError("At least one supporting evidence document is required.")
@@ -124,6 +165,14 @@ def post_approved_adjustment(request, *, actor):
         raise FinancialAdjustmentError("Only approved adjustment requests may be posted.")
     if locked.created_by_id == actor.pk:
         raise FinancialAdjustmentError("A user may not post their own high-risk adjustment.")
+
+    if locked.adjustment_type == FinancialAdjustmentRequest.TYPE_OPENING:
+        from crm.services.financial_permissions import PROSPECTIVE_BANK_KEYS
+        prospective = bool(locked.after_values.get("bank_opening_proposal")) or any(
+            account.system_key in PROSPECTIVE_BANK_KEYS for account in (locked.debit_account, locked.credit_account)
+        )
+        if prospective and not getattr(settings, "FINANCIAL_BANK_OPENINGS_POSTING_ENABLED", False):
+            raise FinancialAdjustmentError("Prospective bank opening posting is disabled pending accounting activation.")
 
     if locked.adjustment_type in {
         FinancialAdjustmentRequest.TYPE_RECEIVABLE,

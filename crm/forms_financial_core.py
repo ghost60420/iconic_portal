@@ -381,3 +381,62 @@ class FinancialAdjustmentProposalForm(CoreModelForm):
         if cleaned.get("debit_account") == cleaned.get("credit_account"):
             self.add_error("credit_account", "Debit and credit accounts must be different.")
         return cleaned
+
+
+class BankOpeningBalanceProposalForm(forms.Form):
+    """Small entry form feeding the existing evidenced adjustment workflow."""
+    bank_account = forms.ModelChoiceField(queryset=CashBankAccount.objects.none(), label="Bank",
+        help_text="If no bank appears, Finance must first prepare the inactive RBC/Scotiabank configuration.")
+    journal_date = forms.DateField(label="Opening date", widget=forms.DateInput(attrs={"type": "date"}))
+    statement_balance = forms.DecimalField(max_digits=18, decimal_places=2, label="Statement balance (CAD)",
+        help_text="Enter the evidenced balance, including a minus sign for an overdraft. Leave unknown amounts unentered.")
+    offset_account = forms.ModelChoiceField(queryset=FinancialAccount.objects.none(),
+        help_text="Choose the accountant-approved offset. No offset or opening balance is assumed.")
+    rate_to_bdt = forms.DecimalField(max_digits=20, decimal_places=10, min_value=Decimal("0.0000000001"),
+        label="Evidenced BDT per CAD rate")
+    reason = forms.CharField(widget=forms.Textarea(attrs={"rows": 2}), label="Statement reference and explanation")
+    evidence_documents = forms.ModelMultipleChoiceField(queryset=FinancialDocument.objects.none(),
+        help_text="Attach the statement through the existing evidence section, then select it here.")
+
+    def __init__(self, *args, exception=None, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        from crm.services.financial_permissions import BANK_TRACKING_START, PROSPECTIVE_BANK_KEYS
+        sides = accessible_financial_sides(user) if user else set()
+        # Inactive prospective mappings can be proposed; this never activates them.
+        self.fields["bank_account"].queryset = CashBankAccount.objects.filter(
+            side__in=sides, side="CA", currency="CAD", kind="BANK",
+            gl_account__system_key__in=PROSPECTIVE_BANK_KEYS,
+            gl_account__account_type="ASSET",
+        ).select_related("gl_account").order_by("gl_account__code")
+        if exception and exception.side not in ("", "CA"):
+            self.fields["bank_account"].queryset = CashBankAccount.objects.none()
+        self.fields["offset_account"].queryset = FinancialAccount.objects.filter(
+            is_active=True, account_type__in=("EQUITY", "LIABILITY"), system_key__isnull=False,
+        ).exclude(system_key="").order_by("code")
+        self.fields["evidence_documents"].queryset = exception.documents.all() if exception else FinancialDocument.objects.none()
+        self.initial.setdefault("journal_date", BANK_TRACKING_START)
+        for field in self.fields.values():
+            field.widget.attrs.setdefault("class", "form-select" if isinstance(field.widget, forms.Select) else "form-control")
+
+    def clean(self):
+        cleaned = super().clean()
+        from crm.services.financial_permissions import BANK_TRACKING_START
+        bank = cleaned.get("bank_account")
+        amount = cleaned.get("statement_balance")
+        offset = cleaned.get("offset_account")
+        opening_date = cleaned.get("journal_date")
+        if opening_date and opening_date < BANK_TRACKING_START:
+            self.add_error("journal_date", "Prospective bank openings start on or after December 20, 2026.")
+        if amount == 0:
+            self.add_error("statement_balance", "A verified zero balance needs no journal. Record the statement in the existing evidence/reconciliation review.")
+        if bank and amount and offset:
+            cleaned.update(
+                adjustment_type=FinancialAdjustmentRequest.TYPE_OPENING, side=bank.side, currency=bank.currency,
+                native_amount=abs(amount), rate_to_cad=Decimal("1"), source_journal=None,
+                debit_account=bank.gl_account if amount > 0 else offset,
+                credit_account=offset if amount > 0 else bank.gl_account,
+                before_values={"opening_balance": "unverified", "bank_account_id": bank.pk},
+                after_values={"bank_opening_proposal": True, "bank_account_id": bank.pk,
+                              "statement_balance": str(amount), "currency": bank.currency},
+            )
+        return cleaned

@@ -596,8 +596,17 @@ _DRAFT_INPUT_FIELDS = (
 
 
 def _validate_prospective_operation(operation, *, ready=False, actor=None, stamp_receipt=False):
-    from crm.services.financial_permissions import validate_bank_tracking_date, bank_tracking_enabled, BANK_TRACKING_START
-    if not bank_tracking_enabled() and operation.details.get("tracking_version") != 1:
+    from crm.services.financial_permissions import validate_bank_tracking_date, bank_tracking_enabled, transfer_receipt_tracking_enabled, BANK_TRACKING_START
+    # Future cross-entity posting must stay blocked even if optional UI switches are off.
+    if ready and operation.operation_type == FinanceOperation.TYPE_ACCOUNT_TRANSFER and operation.transaction_date >= BANK_TRACKING_START:
+        source, destination = operation.from_account, operation.to_account
+        if source and destination and source.side != destination.side:
+            if not getattr(settings, "FINANCIAL_INTERCOMPANY_ADVANCES_ENABLED", False):
+                raise FinanceOperationError("Intercompany advance accounting is awaiting final confirmation; posting is disabled.")
+            if operation.details.get("tracking_version") != 1:
+                raise FinanceOperationError("Use the prepared intercompany receipt-tracking workflow for new cross-country funding.")
+    track_transfer = operation.operation_type == FinanceOperation.TYPE_ACCOUNT_TRANSFER and transfer_receipt_tracking_enabled()
+    if not bank_tracking_enabled() and not track_transfer and operation.details.get("tracking_version") != 1:
         return
     for account in (operation.from_account, operation.to_account):
         try:
@@ -607,7 +616,7 @@ def _validate_prospective_operation(operation, *, ready=False, actor=None, stamp
     if operation.operation_type != FinanceOperation.TYPE_ACCOUNT_TRANSFER:
         return
     tracked = operation.details.get("tracking_version") == 1
-    if bank_tracking_enabled() and operation.transaction_date >= BANK_TRACKING_START and not tracked:
+    if track_transfer and operation.transaction_date >= BANK_TRACKING_START and not tracked:
         raise FinanceOperationError("New transfers require expected amount and receipt tracking.")
     if not tracked:
         return

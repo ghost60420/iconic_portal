@@ -29,7 +29,7 @@ from crm.services.finance_operations import UTILITY_ACCOUNT_KEYS
 from crm.services.financial_currency import MissingExchangeRate, money, resolve_currency_snapshot
 from crm.services.financial_permissions import (
     accessible_financial_sides,
-    prepare_bank_field, bank_tracking_enabled,
+    prepare_bank_field, transfer_receipt_tracking_enabled,
     scope_bank_accounts_for_user,
     scope_invoices_for_user,
 )
@@ -1333,7 +1333,7 @@ class MoneyTransferOperationForm(BankCashOperationForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if not bank_tracking_enabled():
+        if not transfer_receipt_tracking_enabled():
             for name in ("transfer_status", "expected_receiving_amount", "receiving_confirmed"):
                 self.fields.pop(name)
         else:
@@ -1454,7 +1454,7 @@ class MoneyTransferOperationForm(BankCashOperationForm):
         if not source or not destination or not transfer_type:
             return cleaned
 
-        if bank_tracking_enabled():
+        if transfer_receipt_tracking_enabled():
             status = cleaned.get("transfer_status")
             if status == "RECEIVED" and (not cleaned.get("receiving_confirmed") or not cleaned.get("destination_amount")):
                 self.add_error("receiving_confirmed", "Confirm the actual received amount before submission.")
@@ -1489,7 +1489,7 @@ class MoneyTransferOperationForm(BankCashOperationForm):
                 )
             if self.locked_side and self.locked_side != source_side:
                 self.add_error("transfer_type", "This direction must start from the selected country Finance page.")
-            if not cleaned.get("destination_amount") and (not bank_tracking_enabled() or cleaned.get("transfer_status") == "RECEIVED"):
+            if not cleaned.get("destination_amount") and (not transfer_receipt_tracking_enabled() or cleaned.get("transfer_status") == "RECEIVED"):
                 self.add_error("destination_amount", "Please enter the actual amount received.")
             if not cleaned.get("transfer_service"):
                 self.add_error("transfer_service", "Please select the transfer service.")
@@ -1527,7 +1527,7 @@ class MoneyTransferOperationForm(BankCashOperationForm):
         destination = cleaned["to_account"]
         transfer_type = cleaned["transfer_type"]
         destination_amount = cleaned.get("destination_amount")
-        if not bank_tracking_enabled():
+        if not transfer_receipt_tracking_enabled():
             destination_amount = destination_amount or cleaned["amount"]
         effective_rate = destination_amount / cleaned["amount"] if destination_amount else None
         transfer_type_display = dict(TRANSFER_TYPE_CHOICES)[transfer_type]
@@ -1574,7 +1574,7 @@ class MoneyTransferOperationForm(BankCashOperationForm):
                 "destination_side": destination.side,
             },
         )
-        if bank_tracking_enabled():
+        if transfer_receipt_tracking_enabled():
             operation.details.update(tracking_version=1, transfer_status=cleaned["transfer_status"],
                 accounting_treatment="INTERCOMPANY_ADVANCE" if (source.side, destination.side) == ("CA", "BD") else "INTERNAL_TRANSFER",
                 expected_receiving_amount=str(cleaned["expected_receiving_amount"]),

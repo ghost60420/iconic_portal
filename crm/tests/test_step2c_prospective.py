@@ -233,3 +233,24 @@ class ProspectiveBankTests(TestCase):
         with self.assertRaisesRegex(FinanceOperationError,'verified active asset'):
             post_operation(approved,actor=self.approver)
         self.assertEqual(JournalEntry.objects.count(),0)
+
+    @override_settings(FINANCIAL_BANK_TRACKING_ENABLED=False, FINANCIAL_TRANSFER_RECEIPT_TRACKING_ENABLED=True,
+                       FINANCIAL_INTERCOMPANY_ADVANCES_ENABLED=False)
+    def test_receipt_drafts_are_independent_of_bank_and_intercompany_activation(self):
+        pending=save_draft_operation(self.transfer(status='PENDING'),actor=self.submitter)
+        self.assertEqual(pending.details['transfer_status'],'PENDING')
+        received=save_draft_operation(self.transfer(),actor=self.submitter,existing=pending)
+        self.assertTrue(received.details['receiving_confirmed'])
+        with self.assertRaisesRegex(FinanceOperationError,'awaiting final confirmation'):
+            submit_operation(received,actor=self.submitter)
+        self.assertEqual(JournalEntry.objects.count(),0)
+
+    @override_settings(FINANCIAL_BANK_TRACKING_ENABLED=False, FINANCIAL_TRANSFER_RECEIPT_TRACKING_ENABLED=False,
+                       FINANCIAL_INTERCOMPANY_ADVANCES_ENABLED=False)
+    def test_optional_ui_flags_cannot_bypass_intercompany_posting_hold(self):
+        candidate=self.transfer()
+        self.assertNotIn('tracking_version',candidate.details)
+        draft=save_draft_operation(candidate,actor=self.submitter)
+        with self.assertRaisesRegex(FinanceOperationError,'awaiting final confirmation'):
+            submit_operation(draft,actor=self.submitter)
+        self.assertEqual(JournalEntry.objects.count(),0)
