@@ -194,6 +194,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Financial Core activation is a controlled release step. Schema and preview
 # reports may be deployed while production writes and report cutover stay off.
 FINANCIAL_CORE_WRITES_ENABLED = os.getenv("FINANCIAL_CORE_WRITES_ENABLED", "1") == "1"
+# Prospective tracking is prepared locally; activate only after configuration verification.
+FINANCIAL_BANK_TRACKING_ENABLED = os.getenv("FINANCIAL_BANK_TRACKING_ENABLED", "0") == "1"
+FINANCIAL_INTERCOMPANY_ADVANCES_ENABLED = os.getenv("FINANCIAL_INTERCOMPANY_ADVANCES_ENABLED", "0") == "1"
 FINANCIAL_CORE_REPORTING_ACTIVE = os.getenv("FINANCIAL_CORE_REPORTING_ACTIVE", "1") == "1"
 
 # ======================

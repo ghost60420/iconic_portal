@@ -10,6 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from crm.models import (
+    CashBankAccount,
     ExpenseCategory,
     ExpenseRecord,
     FinanceOperation,
@@ -257,6 +258,9 @@ def _transfer_preview(operation):
     if destination_currency != operation.to_account.currency:
         raise FinanceOperationError("Destination currency must match the destination company account.")
     is_cross_country = operation.from_account.side != operation.to_account.side
+    intercompany = operation.details.get("tracking_version") == 1 and operation.details.get("accounting_treatment") == "INTERCOMPANY_ADVANCE"
+    outgoing_key = "DUE_FROM_BANGLADESH" if intercompany else "FX_CLEARING"
+    incoming_key = "DUE_TO_CANADA" if intercompany else "FX_CLEARING"
     if operation.from_account.currency == operation.to_account.currency and not is_cross_country:
         entries = [
             _entry(
@@ -273,9 +277,9 @@ def _transfer_preview(operation):
     else:
         entries = [
             _entry(
-                "Transfer out through foreign exchange clearing",
+                "Intercompany advance to Bangladesh" if intercompany else "Transfer out through foreign exchange clearing",
                 [
-                    _line("FX_CLEARING", debit=operation.total_amount),
+                    _line(outgoing_key, debit=operation.total_amount),
                     _line(operation.from_account.gl_account.system_key, credit=operation.total_amount),
                 ],
                 posting_date=operation.transaction_date,
@@ -283,10 +287,10 @@ def _transfer_preview(operation):
                 side=operation.from_account.side,
             ),
             _entry(
-                "Transfer in through foreign exchange clearing",
+                "Advance received from Canada" if intercompany else "Transfer in through foreign exchange clearing",
                 [
                     _line(operation.to_account.gl_account.system_key, debit=destination_amount),
-                    _line("FX_CLEARING", credit=destination_amount),
+                    _line(incoming_key, credit=destination_amount),
                 ],
                 posting_date=operation.transaction_date,
                 currency=destination_currency,
@@ -430,6 +434,9 @@ def build_posting_preview(operation):
     }:
         entries = _transfer_preview(operation)
         explanation = (
+            "Record a Canadian intercompany receivable and Bangladesh intercompany payable, not revenue or expense. "
+            "Only the separately documented transfer fee is expensed."
+        ) if operation.details.get("accounting_treatment") == "INTERCOMPANY_ADVANCE" else (
             "Move the transfer principal between controlled company accounts without recording revenue or expense. "
             "Only a separately entered transfer service fee is recorded as bank-fee expense."
         )
@@ -588,6 +595,65 @@ _DRAFT_INPUT_FIELDS = (
 )
 
 
+def _validate_prospective_operation(operation, *, ready=False, actor=None, stamp_receipt=False):
+    from crm.services.financial_permissions import validate_bank_tracking_date, bank_tracking_enabled, BANK_TRACKING_START
+    if not bank_tracking_enabled() and operation.details.get("tracking_version") != 1:
+        return
+    for account in (operation.from_account, operation.to_account):
+        try:
+            validate_bank_tracking_date(account, operation.transaction_date)
+        except ValueError as exc:
+            raise FinanceOperationError(str(exc)) from exc
+    if operation.operation_type != FinanceOperation.TYPE_ACCOUNT_TRANSFER:
+        return
+    tracked = operation.details.get("tracking_version") == 1
+    if bank_tracking_enabled() and operation.transaction_date >= BANK_TRACKING_START and not tracked:
+        raise FinanceOperationError("New transfers require expected amount and receipt tracking.")
+    if not tracked:
+        return
+    details = operation.details
+    if actor:
+        from crm.services.financial_permissions import accessible_financial_sides
+        sides = {account.side for account in (operation.from_account, operation.to_account) if account}
+        if not sides.issubset(accessible_financial_sides(actor)):
+            raise FinanceOperationError("Access to both sending and receiving business sides is required.")
+    if details.get("transfer_status") not in {"PENDING", "RECEIVED", "CANCELLED"}:
+        raise FinanceOperationError("Select a valid transfer status.")
+    if not operation.reference.strip() or _decimal(details.get("expected_receiving_amount") or 0) <= 0:
+        raise FinanceOperationError("A reference and positive expected receiving amount are required.")
+    if details.get("transfer_service") == "CASH_TRANSFER" and not any(
+        account and account.kind == "CASH" for account in (operation.from_account, operation.to_account)
+    ):
+        raise FinanceOperationError("A documented cash transfer requires an actual cash account.")
+    if details.get("transfer_status") == "RECEIVED":
+        if details.get("receiving_confirmed") is not True or _decimal(details.get("destination_amount") or 0) <= 0:
+            raise FinanceOperationError("Confirm the positive actual receiving amount against evidence.")
+        if actor and stamp_receipt:
+            details["receiving_confirmed_by"] = actor.pk
+            details["receiving_confirmed_at"] = timezone.now().isoformat()
+    if ready:
+        if not operation.from_account_id or not operation.to_account_id:
+            raise FinanceOperationError("Both sending and receiving accounts are required.")
+        if details.get("transfer_status") != "RECEIVED":
+            raise FinanceOperationError("Pending or cancelled transfers remain unposted drafts. Confirm receipt before submission.")
+        for account in (operation.from_account, operation.to_account):
+            if not account.is_active or not account.gl_account.is_active or account.gl_account.account_type != "ASSET" or not account.gl_account.system_key:
+                raise FinanceOperationError("Both transfer accounts require verified active asset mappings.")
+        if operation.from_account.side != operation.to_account.side:
+            if (operation.from_account.side, operation.to_account.side) != ("CA", "BD") or details.get("accounting_treatment") != "INTERCOMPANY_ADVANCE":
+                raise FinanceOperationError("Separate-entity funding requires the approved intercompany treatment; repayments need separate review.")
+            if not getattr(settings, "FINANCIAL_INTERCOMPANY_ADVANCES_ENABLED", False):
+                raise FinanceOperationError("Intercompany advance accounting is awaiting final confirmation; posting is disabled.")
+            mappings = {row.system_key: row for row in FinancialAccount.objects.filter(
+                system_key__in=("DUE_FROM_BANGLADESH", "DUE_TO_CANADA"), is_active=True)}
+            for key, account_type, balance in (("DUE_FROM_BANGLADESH", "ASSET", "DEBIT"), ("DUE_TO_CANADA", "LIABILITY", "CREDIT")):
+                account = mappings.get(key)
+                if not account or (account.account_type, account.normal_balance) != (account_type, balance):
+                    raise FinanceOperationError("Verified active intercompany asset and liability mappings are required.")
+        if details.get("fee_account_key") != "BANK_FEES":
+            raise FinanceOperationError("Transfer fees must use the separate bank-fee account.")
+
+
 def _check_operation_access(operation, actor):
     from crm.services.financial_permissions import (
         accessible_financial_sides,
@@ -677,12 +743,15 @@ def _snapshot_operation_currency(operation, actor):
 def save_draft_operation(operation, *, actor, existing=None):
     editor = _actor(actor)
     _check_operation_access(operation, editor)
+    _validate_prospective_operation(operation, actor=editor, stamp_receipt=True)
     if existing is not None:
         from crm.services.financial_permissions import can_access_finance_operation, can_manage_financial_transactions
 
         locked = FinanceOperation.objects.select_for_update().get(pk=existing.pk)
         if locked.state != FinanceOperation.STATE_DRAFT:
             raise FinanceOperationError("Only a draft Finance transaction can be edited.")
+        if locked.details.get("tracking_version") == 1 and locked.details.get("transfer_status") == "CANCELLED":
+            raise FinanceOperationError("Cancelled transfers cannot be reopened; create a new draft.")
         if locked.operation_type != operation.operation_type:
             raise FinanceOperationError("The draft transaction type cannot be changed.")
         if locked.created_by_id != editor.pk and not can_manage_financial_transactions(editor):
@@ -720,7 +789,9 @@ def save_draft_operation(operation, *, actor, existing=None):
         editor,
         reason="Finance draft saved." if before is not None else "Finance transaction created as draft.",
         before=before,
-        after={"state": draft.state, "type": draft.operation_type, "amount": str(draft.total_amount)},
+        after={"state": draft.state, "type": draft.operation_type, "amount": str(draft.total_amount),
+               "transfer_status": draft.details.get("transfer_status"),
+               "receiving_confirmed_by": draft.details.get("receiving_confirmed_by")},
     )
     return draft
 
@@ -738,6 +809,16 @@ def submit_operation(operation, *, actor):
         if not can_access_finance_operation(submitter, operation):
             raise FinanceOperationError("You do not have access to this draft.")
     _check_operation_access(operation, submitter)
+    _validate_prospective_operation(operation, ready=True, actor=submitter, stamp_receipt=True)
+    if operation.operation_type == FinanceOperation.TYPE_ACCOUNT_TRANSFER and operation.details.get("tracking_version") == 1:
+        CashBankAccount.objects.select_for_update().get(pk=operation.from_account_id)
+        duplicate = FinanceOperation.objects.filter(operation_type=FinanceOperation.TYPE_ACCOUNT_TRANSFER,
+            from_account_id=operation.from_account_id, to_account_id=operation.to_account_id,
+            reference__iexact=operation.reference.strip()).exclude(pk=operation.pk).exclude(
+                state__in=(FinanceOperation.STATE_REJECTED, FinanceOperation.STATE_REVERSED)
+            ).exclude(details__transfer_status="CANCELLED")
+        if duplicate.exists():
+            raise FinanceOperationError("This transfer reference is already recorded for these accounts.")
     if operation.operation_type == FinanceOperation.TYPE_CUSTOMER_PAYMENT:
         _validate_customer_payment_submission(operation)
     operation.operation_number = operation.operation_number or operation_number()
@@ -794,6 +875,9 @@ def review_operation(operation, *, actor, action, notes, confirm_self_approval=F
         and reviewer.pk in {locked.created_by_id, locked.submitted_by_id}
     )
     if action == "APPROVE":
+        _validate_prospective_operation(locked, ready=True, actor=reviewer)
+        if locked.details.get("tracking_version") == 1 and not locked.documents.exists():
+            raise FinanceOperationError("Attach the receipt before approving a tracked transfer.")
         if is_self_approval and locked.risk_level == FinanceOperation.RISK_HIGH:
             if not has_final_finance_approval_authority(reviewer):
                 raise FinanceOperationError("A user cannot approve their own high-risk finance operation.")
@@ -1404,6 +1488,13 @@ def post_operation(operation, *, actor):
             from crm.services.financial_permissions import accessible_financial_sides
             if locked.operation_type == FinanceOperation.TYPE_CUSTOMER_PAYMENT and locked.side not in accessible_financial_sides(poster):
                 raise FinanceOperationError("You do not have access to this payment country.")
+            _validate_prospective_operation(locked, ready=True, actor=poster)
+            if locked.details.get("tracking_version") == 1:
+                if not locked.documents.exists():
+                    raise FinanceOperationError("Receipt evidence is required before posting.")
+                current_preview = build_posting_preview(locked)
+                if current_preview["entries"] != locked.posting_preview.get("entries"):
+                    raise FinanceOperationError("Transfer mappings changed after approval; Finance review is required.")
             source, journal = _dispatch_post(locked, poster)
             source_type = ContentType.objects.get_for_model(source, for_concrete_model=False)
             now = timezone.now()

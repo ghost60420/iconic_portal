@@ -1980,9 +1980,17 @@ class InvoicePaymentForm(forms.ModelForm):
                 for funding_only_name in FACTORY_FUNDING_ONLY_ACCOUNT_NAMES:
                     accounts = accounts.exclude(name__iexact=funding_only_name)
             self.fields["payment_account"].queryset = accounts
+            from crm.services.financial_permissions import bank_choices_for_date, prepare_bank_field
+            raw_date = self.data.get("payment_date") if self.is_bound else self.initial.get("payment_date", timezone.localdate())
+            bank_date = parse_date(raw_date) if isinstance(raw_date, str) else raw_date
+            accounts = bank_choices_for_date(accounts, bank_date)
+            self.fields["payment_account"].queryset = accounts
             eligible_accounts = list(accounts)
             account_choices = [(account.pk, str(account)) for account in eligible_accounts]
             self.fields["payment_account"].choices = [("", "Select receiving account"), *account_choices]
+            if not self.instance.pk:
+                prepare_bank_field(self, "payment_account", transaction_date=bank_date,
+                                   side=invoice_side, currency=invoice_currency, accounts=eligible_accounts)
             if core_writes_enabled and not self.instance.pk:
                 account_kinds = {account.kind for account in eligible_accounts}
                 available_methods = [

@@ -1,0 +1,6 @@
+{% if financial_bank_tracking_enabled %}
+<div class="fc-alert" id="step2c-bank-tracking-notice">
+  <strong>Bank tracking from December 20, 2026.</strong> RBC and Scotiabank figures are prospective ledger movements until opening balances are verified. Legacy bank allocations remain separate.
+  {% if not side %}<p>Combined management overview in CAD equivalents. Canadian and Bangladesh records remain separate; intercompany balances are not eliminated here. This is not a consolidated financial statement.</p>{% endif %}
+</div>
+{% endif %}

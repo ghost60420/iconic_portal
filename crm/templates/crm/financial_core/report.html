@@ -1,5 +1,6 @@
 {% extends "crm/base.html" %}{% load humanize %}{% block content %}
 <main class="fc-shell{% if not financial_core_writes_enabled %} fc-readonly{% endif %}">{% include "crm/financial_core/_nav.html" %}
+  {% include "crm/financial_core/_bank_tracking_notice.html" %}
   <div class="fc-head"><h1 class="fc-title">{{ report_title }}</h1></div>
   {% include "crm/finance_operations/_page_guidance.html" with guidance_key=report_type country_side=side %}
   <form method="get" class="fc-form-grid fc-report-filters">

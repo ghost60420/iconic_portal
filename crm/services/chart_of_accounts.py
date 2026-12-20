@@ -263,3 +263,77 @@ def bootstrap_chart_of_accounts(*, actor, dry_run=False) -> dict:
     if dry_run:
         transaction.set_rollback(True)
     return result
+
+
+@transaction.atomic
+def prepare_prospective_canadian_banks(*, actor, dry_run=True):
+    """Add inactive configuration only; never rename, remap or seed balances."""
+    from crm.models import CashBankAccount
+    from crm.services.financial_permissions import has_final_finance_approval_authority
+    from crm.services.financial_journal import _audit
+    if not actor or not actor.is_active or not has_final_finance_approval_authority(actor):
+        raise ChartOfAccountsError("Authorized Finance configuration actor required.")
+    parent = FinancialAccount.objects.get(system_key="ASSETS", account_type="ASSET")
+    created = 0
+    for code, key, name in (("1021", "RBC_BANK", "RBC Royal Bank of Canada"),
+                            ("1022", "SCOTIABANK_BANK", "Scotiabank")):
+        account = FinancialAccount.objects.filter(system_key=key).first()
+        if account:
+            if (account.code, account.name, account.account_type, account.normal_balance,
+                account.subtype, account.parent_id) != (code, name, "ASSET", "DEBIT", "BANK", parent.pk):
+                raise ChartOfAccountsError(f"Existing {key} conflicts with the prospective proposal.")
+            instrument = CashBankAccount.objects.filter(gl_account=account).first()
+            if not instrument or (instrument.name, instrument.kind, instrument.side, instrument.currency) != (name, "BANK", "CA", "CAD"):
+                raise ChartOfAccountsError(f"Existing {key} instrument needs manual review.")
+            continue  # Never reset activation state or any existing data.
+        if FinancialAccount.objects.filter(code=code).exists() or CashBankAccount.objects.filter(name__iexact=name).exists():
+            raise ChartOfAccountsError(f"Code {code} or bank name already exists; stop for review.")
+        account = FinancialAccount(code=code, system_key=key, name=name, account_type="ASSET",
+            normal_balance="DEBIT", subtype="BANK", parent=parent, is_active=False,
+            is_control_account=True, is_sensitive=True, created_by=actor, modified_by=actor,
+            description="Prospective tracking from 2026-12-20. Opening balance unverified; no historical allocation.")
+        account.full_clean(); account.save()
+        instrument = CashBankAccount(name=name, kind="BANK", side="CA", currency="CAD",
+            gl_account=account, institution_name=name, masked_reference="", is_active=False,
+            created_by=actor, modified_by=actor, change_reason="CEO prospective bank tracking; activation pending verification.")
+        instrument.full_clean(); instrument.save()
+        for record in (account, instrument):
+            _audit(record, "CREATED", actor, reason="Inactive prospective bank configuration; no opening balance.",
+                   after={"code": code, "system_key": key, "is_active": False}, source_reference="CEO-STEP2C-20261220")
+        created += 1
+    if dry_run:
+        transaction.set_rollback(True)
+    return {"banks_created": created, "active_banks_created": 0, "opening_entries_created": 0}
+
+
+@transaction.atomic
+def prepare_intercompany_advance_accounts(*, actor, dry_run=True):
+    """Prepare inactive due-from/due-to accounts; final accounting approval is separate."""
+    from crm.services.financial_permissions import has_final_finance_approval_authority
+    from crm.services.financial_journal import _audit
+    if not actor or not actor.is_active or not has_final_finance_approval_authority(actor):
+        raise ChartOfAccountsError("Authorized Finance configuration actor required.")
+    created = 0
+    for code, key, name, kind, balance, parent_key in (
+        ("1160", "DUE_FROM_BANGLADESH", "Advance due from Bangladesh entity", "ASSET", "DEBIT", "ASSETS"),
+        ("2070", "DUE_TO_CANADA", "Advance due to Canadian entity", "LIABILITY", "CREDIT", "LIABILITIES"),
+    ):
+        parent = FinancialAccount.objects.get(system_key=parent_key, account_type=kind)
+        existing = FinancialAccount.objects.filter(system_key=key).first()
+        if existing:
+            if (existing.code, existing.account_type, existing.normal_balance, existing.parent_id) != (code, kind, balance, parent.pk):
+                raise ChartOfAccountsError(f"Existing {key} conflicts with the proposal.")
+            continue
+        if FinancialAccount.objects.filter(code=code).exists():
+            raise ChartOfAccountsError(f"Code {code} is already occupied; do not replace it.")
+        account = FinancialAccount(code=code, system_key=key, name=name, account_type=kind,
+            normal_balance=balance, parent=parent, subtype="INTERCOMPANY", is_active=False,
+            is_control_account=True, allow_manual_posting=False, created_by=actor, modified_by=actor,
+            description="Prospective intercompany advances only; final accounting confirmation pending.")
+        account.full_clean(); account.save()
+        _audit(account, "CREATED", actor, reason=account.description,
+               after={"code":code, "system_key":key, "is_active":False}, source_reference="CEO-STEP2C-20261220")
+        created += 1
+    if dry_run:
+        transaction.set_rollback(True)
+    return {"accounts_created":created, "active_accounts_created":0, "opening_entries_created":0}

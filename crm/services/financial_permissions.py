@@ -1,4 +1,5 @@
 from functools import wraps
+from datetime import date
 
 from django.core.exceptions import PermissionDenied
 from django.db.models import Q
@@ -545,3 +546,63 @@ def require_financial_permission(action):
         return wrapped
 
     return decorator
+
+
+# Prospective instruments never inherit an ambiguous historical bank balance.
+BANK_TRACKING_START = date(2026, 12, 20)
+PROSPECTIVE_BANK_KEYS = ("RBC_BANK", "SCOTIABANK_BANK")
+
+
+def bank_tracking_enabled():
+    from django.conf import settings
+    return getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False)
+
+
+def bank_choices_for_date(queryset, transaction_date):
+    if not bank_tracking_enabled():
+        return queryset
+    if transaction_date and transaction_date >= BANK_TRACKING_START:
+        canadian_bank = Q(side="CA", currency="CAD", kind="BANK")
+        return queryset.filter(~canadian_bank | Q(gl_account__system_key__in=PROSPECTIVE_BANK_KEYS))
+    return queryset.exclude(gl_account__system_key__in=PROSPECTIVE_BANK_KEYS)
+
+
+def validate_bank_tracking_date(account, transaction_date):
+    if not bank_tracking_enabled() or not account:
+        return
+    if (account.side, account.currency, account.kind) != ("CA", "CAD", "BANK"):
+        return
+    prospective = account.gl_account.system_key in PROSPECTIVE_BANK_KEYS
+    if not transaction_date or (transaction_date >= BANK_TRACKING_START) != prospective:
+        raise ValueError("Use a verified prospective bank from December 20, 2026; do not reallocate historical banking.")
+    if prospective and (not account.is_active or not account.gl_account.is_active
+                        or account.gl_account.account_type != "ASSET"):
+        raise ValueError("The prospective bank and its asset mapping must be verified and active.")
+
+
+def prepare_bank_field(form, field_name, *, transaction_date, side, currency, accounts=None):
+    """Reuse scoped choices once; preserve widget metadata and explicit selections."""
+    if not bank_tracking_enabled():
+        return
+    from django.forms.models import ModelChoiceIteratorValue
+    field = form.fields[field_name]
+    if accounts is None:
+        field.queryset = bank_choices_for_date(field.queryset, transaction_date)
+        accounts = list(field.queryset)
+    field.choices = [("", field.empty_label or "Select account")] + [
+        (ModelChoiceIteratorValue(account.pk, account), field.label_from_instance(account))
+        for account in accounts
+    ]
+    if form.is_bound or field_name in form.initial or (side, currency) != ("CA", "CAD"):
+        return
+    method = form.initial.get("payment_method", form.fields.get("payment_method").initial if form.fields.get("payment_method") else "")
+    if method in {"cash", "paypal", "mobile"}:
+        return
+    for account in accounts:
+        if (account.side, account.currency, account.kind) == ("CA", "CAD", "BANK") and (
+            account.is_active and account.gl_account.is_active
+            and account.gl_account.account_type == "ASSET"
+            and account.gl_account.system_key == "RBC_BANK"
+        ):
+            form.initial[field_name] = account.pk
+            break

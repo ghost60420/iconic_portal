@@ -177,6 +177,7 @@ def _side(request):
 def _common(request, **context):
     context.update(
         {
+            "financial_bank_tracking_enabled": bool(getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False)),
             "financial_core_reporting_active": bool(getattr(settings, "FINANCIAL_CORE_REPORTING_ACTIVE", False)),
             "financial_core_writes_enabled": bool(getattr(settings, "FINANCIAL_CORE_WRITES_ENABLED", False)),
             "can_manage_core": can_manage_financial_transactions(request.user),

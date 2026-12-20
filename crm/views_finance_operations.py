@@ -166,8 +166,8 @@ FORM_SECTION_LAYOUTS = {
         ),
         (
             "Money Received",
-            "Record the exact amount delivered to the destination company account.",
-            ("to_account", "destination_amount", "receiving_currency", "provider_exchange_rate"),
+            "Save Pending or Cancelled as a draft. Confirm actual receipt before submitting for approval.",
+            ("to_account", "expected_receiving_amount", "destination_amount", "receiving_currency", "provider_exchange_rate", "transfer_status", "receiving_confirmed"),
         ),
         (
             "Fees",
@@ -616,6 +616,7 @@ def finance_operation_detail(request, pk):
         event.display_action = AUDIT_ACTION_LABELS.get(event.action, event.action.replace("_", " ").title())
     can_edit_draft = bool(
         operation.state == FinanceOperation.STATE_DRAFT
+        and operation.transfer_receipt_status != "CANCELLED"
         and can_submit_finance_operation(request.user, operation.operation_type)
         and (
             operation.created_by_id == request.user.pk

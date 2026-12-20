@@ -1,13 +1,16 @@
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
-from crm.services.chart_of_accounts import ChartOfAccountsError, bootstrap_chart_of_accounts
+from crm.services.chart_of_accounts import ChartOfAccountsError, bootstrap_chart_of_accounts, prepare_prospective_canadian_banks, prepare_intercompany_advance_accounts
 
 
 class Command(BaseCommand):
     help = "Create the approved Financial Core Chart of Accounts and expense categories."
 
     def add_arguments(self, parser):
+        group = parser.add_mutually_exclusive_group()
+        group.add_argument("--intercompany-advances", action="store_true", help="Prepare only inactive intercompany advance accounts.")
+        group.add_argument("--prospective-banks", action="store_true", help="Prepare only inactive RBC/Scotiabank assets; preserve the existing chart.")
         parser.add_argument("--actor", required=True, help="Username recorded as the configuration actor.")
         parser.add_argument("--apply", action="store_true", help="Persist configuration. Default is a rolled-back dry run.")
 
@@ -17,7 +20,9 @@ class Command(BaseCommand):
         except get_user_model().DoesNotExist as exc:
             raise CommandError("Actor username does not exist.") from exc
         try:
-            result = bootstrap_chart_of_accounts(actor=actor, dry_run=not options["apply"])
+            prepare = (prepare_intercompany_advance_accounts if options["intercompany_advances"] else
+                       prepare_prospective_canadian_banks if options["prospective_banks"] else bootstrap_chart_of_accounts)
+            result = prepare(actor=actor, dry_run=not options["apply"])
         except ChartOfAccountsError as exc:
             raise CommandError(str(exc)) from exc
         mode = "APPLIED" if options["apply"] else "DRY RUN (rolled back)"

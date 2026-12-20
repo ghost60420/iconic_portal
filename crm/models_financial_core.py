@@ -1327,6 +1327,14 @@ class FinanceOperation(FinancialAuditFields):
         ]
 
     @property
+    def transfer_receipt_status(self):
+        if self.operation_type != self.TYPE_ACCOUNT_TRANSFER or self.details.get("tracking_version") != 1:
+            return ""
+        if self.state == self.STATE_REJECTED:
+            return "CANCELLED"
+        return self.details.get("transfer_status", "PENDING")
+
+    @property
     def finance_status_label(self):
         if self.operation_type == self.TYPE_CUSTOMER_PAYMENT:
             if self.state == self.STATE_POSTED and self.invoice_id:
