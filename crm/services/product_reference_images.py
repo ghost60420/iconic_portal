@@ -241,7 +241,7 @@ def reference_images_for_opportunity(opportunity):
     if not opportunity:
         return ProductReferenceImage.objects.none()
 
-    filters = Q(opportunity=opportunity)
+    filters = Q(opportunity_id=opportunity.pk)
     if getattr(opportunity, "lead_id", None):
         filters |= Q(lead_id=opportunity.lead_id)
     return (

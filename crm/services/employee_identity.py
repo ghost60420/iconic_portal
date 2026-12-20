@@ -118,6 +118,11 @@ def clear_employee_identity_cache():
 
 
 def resolve_employee_identity(*, user_id=None, profile_id=None, assigned_user=None, owner_text="", index=None):
+    # A selected related profile is the same canonical source as the index.
+    if index is None and assigned_user is not None and "employee_profile" in assigned_user._state.fields_cache:
+        profile = assigned_user._state.fields_cache["employee_profile"]
+        if profile is not None and (not user_id or user_id == assigned_user.pk):
+            return _profile_payload(profile)
     index = index or get_employee_identity_index()
     direct_user_id = user_id or getattr(assigned_user, "pk", None)
     if direct_user_id and direct_user_id in index["by_user_id"]:
@@ -176,8 +181,12 @@ def resolve_lead_owner(lead, *, index=None):
 
 
 def employee_owner_values(user, *, index=None):
-    index = index or get_employee_identity_index()
-    payload = index["by_user_id"].get(getattr(user, "pk", user))
+    if index is None and getattr(user, "_crm_permissions_prepared", False):
+        profile = user._state.fields_cache.get("employee_profile")
+        payload = _profile_payload(profile) if profile else None
+    else:
+        index = index or get_employee_identity_index()
+        payload = index["by_user_id"].get(getattr(user, "pk", user))
     if not payload:
         return []
     values = [

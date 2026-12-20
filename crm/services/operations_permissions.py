@@ -197,6 +197,57 @@ def employee_department(user):
         return ""
 
 
+def prepare_request_permissions(user):
+    """Load fresh grants/profile together; reuse them only on this request's user.
+
+    Extends the invoice selector's existing request-local preparation. No role,
+    permission or ownership decision is changed or cached between requests.
+    """
+    if not user.is_authenticated or not user.is_active or getattr(user, "_crm_permissions_prepared", False):
+        return
+    from django.conf import settings
+    from django.contrib.auth import get_user_model
+    from django.contrib.auth.models import Group, Permission
+    from django.db import connection
+    from django.db.models import Aggregate, JSONField, OuterRef, Subquery, Value
+    from django.db.models.functions import Concat
+
+    if connection.vendor != "sqlite":
+        return
+
+    class JSONArray(Aggregate):
+        function = "JSON_GROUP_ARRAY"
+        output_field = JSONField()
+        allow_distinct = True
+
+    groups = Group.objects.filter(user=OuterRef("pk")).order_by().values(
+        bucket=Value(1)
+    ).annotate(items=JSONArray("name", distinct=True)).values("items")
+    queryset = get_user_model().objects.select_related(
+        "access", "employee_profile", "employee_profile__department_ref",
+    ).annotate(_request_groups=Subquery(groups))
+    default_backend = tuple(settings.AUTHENTICATION_BACKENDS) == ("django.contrib.auth.backends.ModelBackend",)
+    if default_backend and not user.is_superuser:
+        permissions = Permission.objects.filter(Q(user=OuterRef("pk")) | Q(group__user=OuterRef("pk"))).order_by().values(
+            bucket=Value(1)
+        ).annotate(items=JSONArray(Concat("content_type__app_label", Value("."), "codename"), distinct=True)).values("items")
+        queryset = queryset.annotate(_request_permissions=Subquery(permissions))
+    loaded = queryset.get(pk=user.pk)
+    for relation in ("access", "employee_profile"):
+        user._state.fields_cache[relation] = loaded._state.fields_cache.get(relation)
+    access = loaded._state.fields_cache.get("access")
+    if access is not None:
+        user._crm_request_access = access
+        user._crm_user_access_cached = access
+    user._operations_group_names = {
+        name.casefold() for name in loaded._request_groups or []
+        if name in (*OPERATIONS_ROLES, RESTRICTED_PRODUCTION_GROUP)
+    }
+    if default_backend and not user.is_superuser:
+        user._perm_cache = set(loaded._request_permissions or [])
+    user._crm_permissions_prepared = True
+
+
 def get_access(user):
     cached = getattr(user, "_crm_request_access", None)
     if cached is not None and cached.user_id == user.pk:

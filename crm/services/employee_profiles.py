@@ -20,9 +20,9 @@ def employee_display_name(user):
     if not user:
         return "System"
     cached_profile = getattr(getattr(user, "_state", None), "fields_cache", {}).get("employee_profile")
-    if cached_profile is not None:
-        display_name = cached_profile.display_name
-        profile_full_name = cached_profile.full_name
+    if cached_profile is not None or getattr(user, "_crm_permissions_prepared", False):
+        display_name = cached_profile.display_name if cached_profile else ""
+        profile_full_name = cached_profile.full_name if cached_profile else ""
     else:
         profile_full_name = ""
         cache_key = f"crm-employee-display:{user.pk}"

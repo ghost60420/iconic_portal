@@ -33,6 +33,135 @@ from crm.services.operations_permissions import (
 )
 
 
+def display_rows_subquery(queryset, *, values=None):
+    """Batch existing ORM display queries without changing their projections.
+
+    Django remains responsible for joins, field selection, scoping and ordering.
+    The SQLite wrapper only packs those selected columns for the parent read.
+    No results or authorization decisions are cached between requests.
+    """
+    import json
+    from django.db.models import JSONField, Subquery
+
+    class Rows(Subquery):
+        output_field = JSONField()
+
+        def as_sql(self, compiler, connection, template=None, **extra_context):
+            if connection.vendor != "sqlite":
+                raise NotImplementedError("Display row batching requires the configured SQLite backend")
+            inner = self.query.get_compiler(connection=connection)
+            sql, params = inner.as_sql(with_col_aliases=True)
+            selected = inner.select
+
+            def column(index):
+                return connection.ops.quote_name(selected[index][2])
+
+            def array(expressions):
+                result = "JSON_ARRAY(" + ", ".join(expressions[:80]) + ")"
+                for start in range(80, len(expressions), 40):
+                    arguments = ", ".join("'$[#]', " + expression for expression in expressions[start:start + 40])
+                    result = "JSON_INSERT(" + result + ", " + arguments + ")"
+                return result
+
+            def model_row(info):
+                indexes = info["select_fields"]
+                shape = {"fields": [selected[index][0].target.attname for index in indexes], "related": [], "extras": []}
+                expressions = [column(index) for index in indexes]
+                for child in info.get("related_klass_infos", []):
+                    child_sql, child_shape = model_row(child)
+                    relation = child["field"]
+                    name = relation.remote_field.get_accessor_name() if child["reverse"] else relation.name
+                    shape["related"].append((name, child_shape))
+                    expressions.append(child_sql)
+                return expressions, shape
+
+            def nested(expressions):
+                return array([nested(expression) if isinstance(expression, list) else expression for expression in expressions])
+
+            if values is not None:
+                selected_names = {alias: index for index, (_, _, alias) in enumerate(selected)}
+                row_sql = array([column(selected_names[name]) for name in values])
+                shape = {"values": list(values)}
+            else:
+                expressions, shape = model_row(inner.klass_info)
+                for name, index in inner.annotation_col_map.items():
+                    shape["extras"].append(name)
+                    expressions.append(column(index))
+                row_sql = nested(expressions)
+            return (f"(SELECT JSON_OBJECT('shape', JSON(%s), 'rows', JSON_GROUP_ARRAY({row_sql})) FROM ({sql}))",
+                    (json.dumps(shape, separators=(",", ":")), *params))
+
+    return Rows(queryset)
+
+
+def display_rows(payload, model, *, using="default", annotations=None):
+    """Restore model values with Django's original database converters."""
+    from django.db import connections
+    connection = connections[using]
+    if not payload:
+        return []
+    if isinstance(payload, str):
+        import json
+        payload = json.loads(payload)
+
+    def loader(shape, cls):
+        names = shape["fields"]
+        primary = names.index(cls._meta.pk.attname)
+        converters = []
+        for name in names:
+            field = cls._meta.get_field(name)
+            expression = field.get_col(cls._meta.db_table)
+            converters.append((expression, connection.ops.get_db_converters(expression) + expression.get_db_converters(connection)))
+        children = [(name, cls._meta.get_field(name), loader(child, cls._meta.get_field(name).related_model)) for name, child in shape["related"]]
+
+        def restore(row):
+            if row[primary] is None:
+                return None
+            values = []
+            for value, (expression, functions) in zip(row, converters):
+                for converter in functions:
+                    value = converter(value, expression, connection)
+                values.append(value)
+            obj = cls.from_db(using, names, values)
+            index = len(names)
+            for name, relation, restore_child in children:
+                related = restore_child(row[index])
+                index += 1
+                obj._state.fields_cache[name] = related
+                if related is not None and relation.one_to_one:
+                    reverse = relation.field.name if relation.auto_created else relation.remote_field.get_accessor_name()
+                    related._state.fields_cache[reverse] = obj
+            for name, value in zip(shape["extras"], row[index:]):
+                expression = (annotations or {}).get(name)
+                if expression is not None:
+                    for converter in connection.ops.get_db_converters(expression) + expression.get_db_converters(connection):
+                        value = converter(value, expression, connection)
+                setattr(obj, name, value)
+            return obj
+        return restore
+
+    restore = loader(payload["shape"], model)
+    return [restore(row) for row in payload["rows"]]
+
+
+def display_values(payload, queryset):
+    """Apply the same converters as the original values/aggregate queryset."""
+    from django.db import connections
+    connection = connections[queryset.db]
+    result = []
+    names = payload["shape"]["values"] if payload else []
+    for raw in payload["rows"] if payload else []:
+        row = dict(zip(names, raw))
+        converted = {}
+        for key, value in row.items():
+            expression = queryset.query.resolve_ref(key)
+            for converter in connection.ops.get_db_converters(expression) + expression.get_db_converters(connection):
+                value = converter(value, expression, connection)
+            converted[key] = value
+        result.append(converted)
+    return result
+
+
 @dataclass(frozen=True)
 class RecordConfig:
     model: type
@@ -136,6 +265,8 @@ def remember_permitted_record(request, record_type, record, *, is_favorite=None)
     )
     if descriptor is not None and is_favorite is not None:
         descriptor["is_favorite"] = bool(is_favorite)
+    if descriptor is not None and hasattr(record, "_record_content_type_id"):
+        descriptor["content_type_id"] = record._record_content_type_id
     request._crm_record_descriptor = ((user.pk, record_type, str(record.pk)), descriptor)
 
 
@@ -176,14 +307,31 @@ def toggle_favorite(user, record_type, object_id):
 def track_recent_record(user, descriptor):
     if not descriptor:
         return
-    content_type = ContentType.objects.get_for_model(descriptor["record"])
-    lookup = {"user": user, "content_type": content_type, "object_id": descriptor["record"].pk}
+    content_type_id = descriptor.get("content_type_id") or ContentType.objects.get_for_model(descriptor["record"]).pk
+    lookup = {"user": user, "content_type_id": content_type_id, "object_id": descriptor["record"].pk}
     values = {
         "record_type": descriptor["record_type"],
         "record_label": descriptor["record_label"],
         "target_url": descriptor["target_url"],
         "viewed_at": timezone.now(),
     }
+    from django.db import connection
+    if connection.vendor == "sqlite":
+        # Existing unique constraint makes first visits and revisits one atomic
+        # upsert, avoiding update_or_create's read/savepoints on a cold visit.
+        record = RecentlyViewedRecord(**lookup, **values)
+        fields = [field for field in record._meta.concrete_fields if not field.primary_key]
+        quote = connection.ops.quote_name
+        table = quote(record._meta.db_table)
+        columns = ", ".join(quote(field.column) for field in fields)
+        updates = ", ".join(f'{quote(name)} = excluded.{quote(name)}' for name in values)
+        params = [field.get_db_prep_save(getattr(record, field.attname), connection) for field in fields]
+        with connection.cursor() as cursor:
+            cursor.execute(f'INSERT INTO {table} ({columns}) VALUES ({", ".join(["%s"] * len(fields))}) '
+                           f'ON CONFLICT ("user_id", "content_type_id", "object_id") DO UPDATE SET {updates}', params)
+            cursor.execute(f'DELETE FROM {table} WHERE "id" IN (SELECT "id" FROM {table} '
+                           'WHERE "user_id" = %s ORDER BY "viewed_at" DESC, "id" DESC LIMIT -1 OFFSET 20)', [user.pk])
+        return
     # Most detail requests revisit an existing record. A single atomic UPDATE
     # preserves its timestamp/label without a read and savepoint. The existing
     # unique constraint and update_or_create handle concurrent first visits.

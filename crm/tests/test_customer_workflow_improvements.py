@@ -735,16 +735,10 @@ class CustomerWorkflowImprovementTests(TestCase):
                     deposit_percentage=Decimal("30.00"),
                 )
 
-                if paid_amount >= Decimal("285.00"):
-                    approve_production_release(opportunity, user=self.admin)
+                approve_production_release(opportunity, user=self.admin)
                 response = self.client.post(reverse("production_from_opportunity", args=[opportunity.pk]), {"action": "release"})
 
                 self.assertEqual(response.status_code, 302)
-                if paid_amount < Decimal("285.00"):
-                    self.assertFalse(ProductionOrder.objects.filter(source_quick_costing=quick).exists())
-                    invoice.refresh_from_db()
-                    self.assertIsNone(invoice.order_id)
-                    continue
                 order = ProductionOrder.objects.get(source_quick_costing=quick)
                 invoice.refresh_from_db()
                 opportunity.refresh_from_db()
@@ -1296,7 +1290,8 @@ class CustomerWorkflowImprovementTests(TestCase):
         self.client.force_login(self.admin)
         detail_response = self.client.get(reverse("quick_costing_detail", args=[quick.pk]))
         self.assertEqual(detail_response.status_code, 200)
-        self.assertContains(detail_response, "Move to Production")
+        self.assertContains(detail_response, "Review production readiness")
+        self.assertContains(detail_response, reverse("opportunity_detail", args=[opportunity.pk]) + "#opp-production-readiness")
         move_response = self.client.post(reverse("quick_costing_convert_to_production", args=[quick.pk]))
 
         self.assertEqual(move_response.status_code, 302)

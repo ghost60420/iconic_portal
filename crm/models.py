@@ -2504,9 +2504,15 @@ class QuickCosting(models.Model):
             queryset = queryset.exclude(status__iexact=status)
         return queryset
 
-    def recall_dependency_blockers(self):
+    def recall_dependency_blockers(self, *, display_flags=None):
         if not self.pk:
             return []
+        if display_flags is not None:
+            return [label for key, label in (
+                ("invoice", "invoice"), ("payment", "payment"),
+                ("production", "production order"), ("shipment", "shipment"),
+                ("accounting", "accounting entry"),
+            ) if display_flags[key]]
         blockers = []
         if self.invoices.exists():
             blockers.append("invoice")

@@ -853,12 +853,20 @@ def financial_exception_center(request):
 
 @require_financial_permission("exception_review")
 def financial_exception_detail(request, pk):
+    from django.db.models import OuterRef, Subquery
+    from crm.services.platform_tools import display_rows_subquery, display_rows
+    documents = FinancialDocument.objects.filter(content_type__app_label="crm", content_type__model="financialexceptionreview", object_id=OuterRef("pk"))
+    adjustments = FinancialAdjustmentRequest.objects.filter(exception_id=OuterRef("pk")).select_related("created_by", "approved_by")
     exception = get_object_or_404(
-        scope_by_financial_side(FinancialExceptionReview.objects.select_related("customer", "supplier", "reviewed_by").prefetch_related(
-            "documents", "adjustment_requests__created_by", "adjustment_requests__approved_by"
-        ), request.user),
-        pk=pk,
+        scope_by_financial_side(FinancialExceptionReview.objects.select_related("customer", "supplier", "reviewed_by").annotate(
+            _display_documents=display_rows_subquery(documents),
+            _display_adjustments=display_rows_subquery(adjustments),
+        ), request.user), pk=pk,
     )
+    exception._prefetched_objects_cache = {
+        "documents": display_rows(exception._display_documents, FinancialDocument),
+        "adjustment_requests": display_rows(exception._display_adjustments, FinancialAdjustmentRequest),
+    }
     opening_available = exception.area == "Cash and Bank Opening" and exception.side in ("", "CA")
     opening_mode = opening_available and request.GET.get("opening") == "bank"
     form_class = BankOpeningBalanceProposalForm if opening_mode else FinancialAdjustmentProposalForm

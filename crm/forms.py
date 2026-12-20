@@ -2019,7 +2019,16 @@ class InvoicePaymentForm(forms.ModelForm):
                 selected_date = None  # DateField will render the validation error.
             if selected_date:
                 try:
-                    resolve_open_financial_period(selected_date, invoice_side)
+                    if not self.is_bound and getattr(invoice, "_display_payment_date", None) == selected_date:
+                        # Same-date GET hint only. Bound forms and posting always
+                        # call the existing accounting validation afresh.
+                        period = invoice._display_payment_period
+                        if not period:
+                            raise JournalError("No Financial Core period is configured for the journal date and side.")
+                        if period.state != "OPEN":
+                            raise JournalError(f"Financial period '{period.name}' is {period.state.lower()}.")
+                    else:
+                        resolve_open_financial_period(selected_date, invoice_side)
                 except JournalError as exc:
                     self.configuration_warnings.append(f"{exc} Ask Finance to configure the correct period for {selected_date} / {invoice_side}. Closed periods will not be opened automatically.")
             # Entry users select money received, not accounting conversion rates.
@@ -2035,7 +2044,7 @@ class InvoicePaymentForm(forms.ModelForm):
                     "rate_to_bdt": snapshot.rate_to_bdt,
                 }
             except MissingExchangeRate:
-                configured = _latest_rate_bdt_per_cad()
+                configured = invoice._display_fallback_rate if not self.is_bound and hasattr(invoice, "_display_fallback_rate") else _latest_rate_bdt_per_cad()
                 if configured is not None and configured > 1 and invoice_currency in {"CAD", "BDT"}:
                     rates = {"rate_to_cad": Decimal("1") if invoice_currency == "CAD" else configured,
                              "rate_to_bdt": configured if invoice_currency == "CAD" else Decimal("1")}

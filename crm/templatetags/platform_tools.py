@@ -38,7 +38,8 @@ def _audit_display(value, module, field_name, context):
 @register.inclusion_tag("crm/platform/_record_timeline.html", takes_context=True)
 def record_timeline_panel(context, module, record_id):
     request = context.get("request")
-    rows = list(record_timeline(request.user, module, record_id)) if request and record_id else []
+    cached = getattr(request, "_crm_record_timeline", None)
+    rows = cached[2] if cached and cached[:2] == (module, str(record_id)) else list(record_timeline(request.user, module, record_id)) if request and record_id else []
     for row in rows:
         row.previous_display_value = _audit_display(row.previous_value, module, row.field_name, context)
         row.new_display_value = _audit_display(row.new_value, module, row.field_name, context)

@@ -166,29 +166,8 @@ def can_select_invoice_payment(user):
 
 
 def prepare_invoice_list_request(user):
-    """Reuse request-local access data; preserve Django's permission semantics."""
-    if not user.is_authenticated or not user.is_active or user.is_superuser:
-        return
-    from django.contrib.auth.models import Permission
-    from .models_access import UserAccess
-
-    access = UserAccess.objects.select_related(
-        "user__employee_profile", "user__employee_profile__department_ref",
-    ).filter(user_id=user.pk).first()
-    if access is not None:
-        user._crm_request_access = access
-        user._crm_user_access_cached = access
-        user._state.fields_cache["access"] = access
-        user._state.fields_cache["employee_profile"] = access.user._state.fields_cache.get("employee_profile")
-    # The default ModelBackend combines these same direct/group permissions.
-    # Leave alternative backends untouched, and never cache grants across requests.
-    if tuple(settings.AUTHENTICATION_BACKENDS) == ("django.contrib.auth.backends.ModelBackend",):
-        user._perm_cache = {
-            f"{app_label}.{codename}"
-            for app_label, codename in Permission.objects.filter(
-                Q(user=user) | Q(group__user=user)
-            ).values_list("content_type__app_label", "codename").distinct()
-        }
+    from crm.services.operations_permissions import prepare_request_permissions
+    prepare_request_permissions(user)
 
 
 def can_create_invoice_from_approved_quotation(user):
@@ -396,7 +375,7 @@ def _invoice_total_cad_equivalent(inv: Invoice) -> dict | None:
 
 
 def _invoice_payment_history_context(inv: Invoice, user) -> dict:
-    payment_history = list(
+    payment_history = inv._display_payment_rows if hasattr(inv, "_display_payment_rows") else list(
         inv.payments.select_related("production_order", "accounting_entry", "created_by").order_by("-payment_date", "-id")
     )
     payment_total = sum((_d(payment.amount) for payment in payment_history), Decimal("0"))
@@ -2062,25 +2041,28 @@ def invoice_list(request):
             Q(invoice__invoice_region="BD") | Q(invoice__invoice_region="", invoice__currency="BDT")
         )
         invoice_summary_qs = invoice_summary_qs.filter(invoice_side_filter)
-    monthly_received = (
-        payment_summary_qs.filter(payment_date__year=today.year, payment_date__month=today.month)
-        .aggregate(total=Sum("amount"))["total"]
-        or Decimal("0")
-    )
-    bd_received_total = (
-        invoice_summary_qs.filter(Q(invoice_region="BD") | Q(currency="BDT")).aggregate(total=Sum("paid_amount"))["total"]
-        or Decimal("0")
-    )
-    bd_unpaid_balance = sum(
-        (_d(inv.balance) for inv in invoice_summary_qs.filter(Q(invoice_region="BD") | Q(currency="BDT"))),
-        Decimal("0"),
-    )
-    production_received_rows = list(
+    # The unused monthly total previously caused an extra global payment read.
+    bd_summary_qs = invoice_summary_qs.filter(Q(invoice_region="BD") | Q(currency="BDT")).only("id", "total_amount", "paid_amount")
+    production_receipts_qs = (
         payment_summary_qs.filter(production_order__isnull=False)
         .values("production_order_id", "production_order__order_code", "production_order__title")
         .annotate(received_bdt=Sum("amount_bdt"), received_original=Sum("amount"))
         .order_by("-received_bdt")[:8]
     )
+
+    from django.contrib.auth import get_user_model
+    from crm.services.platform_tools import display_rows_subquery, display_rows, display_values
+    customers_qs = Customer.objects.order_by("account_brand", "contact_name", "id").only("id", "account_brand", "contact_name", "email")
+    receipt_columns = ("production_order_id", "production_order__order_code", "production_order__title", "received_bdt", "received_original")
+    widgets = get_user_model().objects.filter(pk=request.user.pk).annotate(
+        customer_options=display_rows_subquery(customers_qs),
+        bd_invoices=display_rows_subquery(bd_summary_qs),
+        production_receipts=display_rows_subquery(production_receipts_qs, values=receipt_columns),
+    ).values("customer_options", "bd_invoices", "production_receipts").get()
+    bd_invoices = display_rows(widgets["bd_invoices"], Invoice)
+    bd_received_total = sum((_d(inv.paid_amount) for inv in bd_invoices), Decimal("0"))
+    bd_unpaid_balance = sum((_d(inv.balance) for inv in bd_invoices), Decimal("0"))
+    production_received_rows = display_values(widgets["production_receipts"], production_receipts_qs)
 
     return render(
         request,
@@ -2100,7 +2082,7 @@ def invoice_list(request):
             "can_archive_invoices": can_archive,
             "date_from": date_from,
             "date_to": date_to,
-            "customers": Customer.objects.order_by("account_brand", "contact_name", "id"),
+            "customers": display_rows(widgets["customer_options"], Customer),
             "currency_options": [choice[0] for choice in Invoice._meta.get_field("currency").choices],
             "total_amount": total_amount,
             "received_amount": received_amount,
@@ -2109,7 +2091,6 @@ def invoice_list(request):
             "received_by_currency": received_by_currency,
             "balance_by_currency": balance_by_currency,
             "open_count": open_count,
-            "monthly_received": monthly_received,
             "bd_received_total": bd_received_total,
             "bd_unpaid_balance": bd_unpaid_balance,
             "production_received_rows": production_received_rows,
@@ -2609,10 +2590,39 @@ def invoice_edit(request, pk):
 
 @login_required
 def invoice_view(request, pk):
+    from django.contrib.contenttypes.models import ContentType
+    from django.db.models import Exists, OuterRef, Subquery, CharField, Case, When, Value
+    from django.db.models.functions import Cast, Coalesce
+    from crm.models import FinanceOperation, FavoriteRecord, OrderLifecycle
+    from crm.services.platform_tools import display_rows_subquery, display_rows, remember_permitted_record
+    from crm.services.workflow_visibility import workflow_relationship_annotations, workflow_display_annotations, attach_workflow_display
+    payment_rows = InvoicePayment.objects.filter(invoice_id=OuterRef("pk")).select_related("production_order", "accounting_entry", "created_by").order_by("-payment_date", "-id")
+    pending_rows = FinanceOperation.objects.filter(invoice_id=OuterRef("pk"), operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT).exclude(state__in=[FinanceOperation.STATE_POSTED, FinanceOperation.STATE_REJECTED, FinanceOperation.STATE_REVERSED])
+    lifecycle_rows = OrderLifecycle.objects.filter(
+        Q(invoice_id=OuterRef("pk")) | Q(production_order_id=OuterRef("order_id")) |
+        Q(costing_id=OuterRef("costing_header_id")) | Q(quotation_id=OuterRef("costing_header_id")) |
+        Q(opportunity_id=OuterRef("costing_header__opportunity_id")) |
+        Q(opportunity_id=OuterRef("order__opportunity_id")) | Q(lead_id=OuterRef("order__lead_id")) |
+        Q(costing_id=OuterRef("order__costing_header_id")) | Q(quotation_id=OuterRef("order__costing_header_id"))
+    ).select_related(*LIFECYCLE_SELECT_RELATED, "production_order__product").annotate(_direct_invoice=Case(When(invoice_id=OuterRef("pk"), then=Value(1)), default=Value(0))).order_by("-_direct_invoice", "-updated_at", "-id")[:1]
+    approved_revisions = QuickCosting.objects.filter(Q(pk=OuterRef("_display_revision_root")) | Q(revision_root_id=OuterRef("_display_revision_root"))).filter(status__in=QuickCosting.ACTIVE_APPROVED_STATUSES).order_by("-revision_number", "-approved_at", "-created_at", "-pk")[:1]
+    timeline_rows = CRMAuditLog.objects.filter(module="invoices", record_id=Cast(OuterRef("pk"), output_field=CharField())).select_related("actor", "actor__employee_profile")[:50]
     invoices = scope_invoices_for_user(Invoice.objects.all(), request.user)
     if can_manage_invoices(request.user) and not can_view_financial_core(request.user):
         # Retain legacy invoice-manager access within their existing country flags.
         invoices = scope_by_financial_side(Invoice.objects.all(), request.user, "invoice_region")
+    invoices = invoices.annotate(
+        _display_revision_root=Coalesce("quick_costing__revision_root_id", "quick_costing_id"),
+        _display_opp_id=Coalesce("opportunity_id", "quick_costing__opportunity_id", "costing_header__opportunity_id", "order__opportunity_id"),
+        _display_payments=display_rows_subquery(payment_rows),
+        _display_pending=display_rows_subquery(pending_rows),
+        _display_lifecycles=display_rows_subquery(lifecycle_rows),
+        _display_revisions=display_rows_subquery(approved_revisions),
+        _display_timeline=display_rows_subquery(timeline_rows),
+        _record_content_type_id=Subquery(ContentType.objects.filter(app_label="crm", model="invoice").values("pk")[:1]),
+        _current_user_favorite=Exists(FavoriteRecord.objects.filter(user_id=request.user.pk, content_type__app_label="crm", content_type__model="invoice", object_id=OuterRef("pk"))),
+        _payment_access_allowed=Exists(scope_invoices_for_user(Invoice.objects.filter(pk=OuterRef("pk")), request.user)),
+    ).annotate(**workflow_relationship_annotations("_display_opp_id"), **workflow_display_annotations("_display_opp_id", include_invoices=False))
     inv = get_object_or_404(
         invoices.select_related(
             "order",
@@ -2632,22 +2642,33 @@ def invoice_view(request, pk):
             "quick_costing__created_by",
             "quick_costing__opportunity__lead__assigned_to",
             "opportunity__lead__assigned_to",
+            "opportunity__assigned_to",
+            "quick_costing__opportunity__assigned_to",
+            "costing_header__opportunity__assigned_to",
+            "order__opportunity__assigned_to",
             "order__lead__assigned_to",
         ),
         pk=pk,
     )
+    remember_permitted_record(request, "invoice", inv, is_favorite=inv._current_user_favorite)
+    request._crm_record_timeline = ("invoices", str(inv.pk), display_rows(inv._display_timeline, CRMAuditLog))
+    inv._display_payment_rows = display_rows(inv._display_payments, InvoicePayment)
     from crm.services.financial_permissions import can_access_invoice, can_submit_finance_operation
     from crm.models import FinanceOperation
     from crm.services.production_payment import invoice_payment_summary
-    can_record_payment = can_submit_finance_operation(request.user, FinanceOperation.TYPE_CUSTOMER_PAYMENT) and can_access_invoice(request.user, inv)
+    can_record_payment = can_submit_finance_operation(request.user, FinanceOperation.TYPE_CUSTOMER_PAYMENT) and inv._payment_access_allowed
     if not (can_view_invoice_from_approved_quotation(request.user, inv) or can_record_payment):
         return HttpResponseForbidden("Invoice manager access or an approved quotation invoice is required.")
     payment_context = _invoice_payment_history_context(inv, request.user)
-    lifecycle = inv.order_lifecycles.select_related(
-        *LIFECYCLE_SELECT_RELATED,
-        "lead__assigned_to", "opportunity__assigned_to", "opportunity__lead",
-        "production_order__product",
-    ).order_by("-updated_at", "-id").first()
+    lifecycle_matches = display_rows(inv._display_lifecycles, OrderLifecycle)
+    navigation_lifecycle = lifecycle_matches[0] if lifecycle_matches else None
+    lifecycle = navigation_lifecycle if navigation_lifecycle and navigation_lifecycle.invoice_id == inv.pk else None
+    for opportunity in (inv.opportunity, inv.quick_costing.opportunity if inv.quick_costing else None,
+                        inv.costing_header.opportunity if inv.costing_header else None,
+                        lifecycle.opportunity if lifecycle else None):
+        if opportunity and opportunity.pk == inv._display_opp_id:
+            opportunity._display_relationship_summary = {key: getattr(inv, key) for key in workflow_relationship_annotations()}
+            attach_workflow_display(inv, opportunity)
     if lifecycle:
         # Reuse the already loaded invoice graph for the read-only profit panel.
         lifecycle.invoice = inv
@@ -2664,20 +2685,16 @@ def invoice_view(request, pk):
         costing=getattr(inv, "costing_header", None),
         quick_costing=getattr(inv, "quick_costing", None),
         production_order=getattr(inv, "order", None),
-        lifecycle=lifecycle,
+        lifecycle=navigation_lifecycle,
+        lifecycle_resolved=True,
     )
     invoice_market = _invoice_market(inv)
     invoice_type = _invoice_type(inv)
-    quick_latest_approved_revision = (
-        inv.quick_costing.latest_approved_revision()
-        if getattr(inv, "quick_costing", None)
-        else None
-    )
+    revision_matches = display_rows(inv._display_revisions, QuickCosting)
+    quick_latest_approved_revision = revision_matches[0] if revision_matches else None
     reference_images = _invoice_reference_images(inv)
 
-    pending_payments = list(inv.finance_operations.filter(
-        operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT,
-    ).exclude(state__in=[FinanceOperation.STATE_POSTED, FinanceOperation.STATE_REJECTED, FinanceOperation.STATE_REVERSED]))
+    pending_payments = display_rows(inv._display_pending, FinanceOperation)
 
     return render(
         request,
@@ -3263,12 +3280,28 @@ def invoice_payment_add(request, pk):
     from crm.services.financial_permissions import can_access_invoice, can_submit_finance_operation
     from crm.models import FinanceOperation
 
-    inv = get_object_or_404(Invoice.objects.select_related("order", "customer", "quick_costing", "costing_header"), pk=pk)
-    if not can_submit_finance_operation(request.user, FinanceOperation.TYPE_CUSTOMER_PAYMENT) or not can_access_invoice(request.user, inv):
+    from django.db.models import Case, When, Value, OuterRef, Exists, Subquery
+    from django.db.models.functions import Trim, Upper
+    from crm.models import FinancialPeriod
+    from crm.services.platform_tools import display_rows, display_rows_subquery
+    today = timezone.localdate()
+    invoices = Invoice.objects.select_related("order", "customer", "quick_costing", "costing_header")
+    if request.method == "GET":
+        periods = FinancialPeriod.objects.filter(start_date__lte=today, end_date__gte=today).filter(Q(side=OuterRef("_payment_side")) | Q(side="")).order_by("-side", "-start_date")[:1]
+        pending_rows = FinanceOperation.objects.filter(invoice_id=OuterRef("pk"), operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT).exclude(state__in=[FinanceOperation.STATE_POSTED, FinanceOperation.STATE_REJECTED, FinanceOperation.STATE_REVERSED])
+        invoices = invoices.annotate(_payment_region=Upper(Trim("invoice_region")), _payment_currency=Upper(Trim("currency"))).annotate(
+            _payment_side=Case(When(_payment_region__in=("CA", "BD"), then=F("_payment_region")), When(_payment_currency="BDT", then=Value("BD")), default=Value("CA")),
+            _payment_access_allowed=Exists(scope_invoices_for_user(Invoice.objects.filter(pk=OuterRef("pk")), request.user)),
+            _display_pending=display_rows_subquery(pending_rows),
+            _display_fallback_rate=Subquery(ExchangeRate.objects.order_by("-updated_at").values("cad_to_bdt")[:1]),
+        ).annotate(_display_periods=display_rows_subquery(periods))
+    inv = get_object_or_404(invoices, pk=pk)
+    allowed = inv._payment_access_allowed if request.method == "GET" else can_access_invoice(request.user, inv)
+    if not can_submit_finance_operation(request.user, FinanceOperation.TYPE_CUSTOMER_PAYMENT) or not allowed:
         return HttpResponseForbidden("Payment entry requires access to this invoice and country.")
     def payment_screen(form):
         from crm.services.production_payment import invoice_payment_summary
-        pending = list(inv.finance_operations.filter(operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT).exclude(state__in=[FinanceOperation.STATE_POSTED, FinanceOperation.STATE_REJECTED, FinanceOperation.STATE_REVERSED]))
+        pending = display_rows(inv._display_pending, FinanceOperation) if hasattr(inv, "_display_pending") else list(inv.finance_operations.filter(operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT).exclude(state__in=[FinanceOperation.STATE_POSTED, FinanceOperation.STATE_REJECTED, FinanceOperation.STATE_REVERSED]))
         return render(request, "crm/invoice/payment_entry.html", {
             "invoice": inv,
             "payment_form": form,
@@ -3277,7 +3310,10 @@ def invoice_payment_add(request, pk):
             "pending_payments": pending,
         })
     if request.method == "GET":
-        initial = {"payment_date": timezone.localdate()}
+        inv._display_payment_date = today
+        period_rows = display_rows(inv._display_periods, FinancialPeriod)
+        inv._display_payment_period = period_rows[0] if period_rows else None
+        initial = {"payment_date": today}
         return payment_screen(InvoicePaymentForm(invoice=inv, user=request.user, initial=initial))
     form = InvoicePaymentForm(request.POST, request.FILES, invoice=inv, user=request.user)
     if not form.is_valid():

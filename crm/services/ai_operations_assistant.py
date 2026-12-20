@@ -133,7 +133,22 @@ def _access_flags(user):
     return flags
 
 
-def _invoice_metrics(flags, today, *, invoice_qs=None):
+def _invoice_metric_queries(invoice_qs, today):
+    month_start = today.replace(day=1)
+    open_filter = Q(total_amount__gt=F("paid_amount")) & ~Q(status="paid")
+    totals = invoice_qs.order_by().values("currency").annotate(
+        invoiced=Sum("total_amount", filter=Q(issue_date__gte=month_start)),
+        outstanding=Sum(
+            ExpressionWrapper(F("total_amount") - F("paid_amount"), output_field=DecimalField(max_digits=14, decimal_places=2)),
+            filter=open_filter,
+        ),
+        overdue_count=Count("pk", filter=open_filter & Q(due_date__lt=today)),
+    )
+    overdue = invoice_qs.filter(total_amount__gt=F("paid_amount")).exclude(status="paid").filter(due_date__lt=today).select_related("customer").order_by("due_date", "-total_amount")[:8]
+    return totals, overdue
+
+
+def _invoice_metrics(flags, today, *, invoice_qs=None, display=None):
     if not flags["can_view_financials"]:
         return {
             "revenue_label": "Restricted",
@@ -145,16 +160,9 @@ def _invoice_metrics(flags, today, *, invoice_qs=None):
     try:
         invoice_qs = _invoice_source(invoice_qs)
         open_filter = Q(total_amount__gt=F("paid_amount")) & ~Q(status="paid")
-        totals = list(invoice_qs.order_by().values("currency").annotate(
-            invoiced=Sum("total_amount", filter=Q(issue_date__gte=month_start)),
-            outstanding=Sum(
-                ExpressionWrapper(F("total_amount") - F("paid_amount"), output_field=DecimalField(max_digits=14, decimal_places=2)),
-                filter=open_filter,
-            ),
-            overdue_count=Count("pk", filter=open_filter & Q(due_date__lt=today)),
-        ))
-        open_qs = invoice_qs.filter(total_amount__gt=F("paid_amount")).exclude(status="paid")
-        overdue_qs = open_qs.filter(due_date__lt=today).select_related("customer").order_by("due_date", "-total_amount")
+        totals_qs, overdue_qs = _invoice_metric_queries(invoice_qs, today)
+        totals = list(totals_qs) if display is None else display["totals"]
+        overdue_qs = overdue_qs if display is None else display["overdue"]
         rows = [
             {
                 "label": _invoice_label(invoice),
@@ -207,19 +215,29 @@ def _quotation_rows(flags, today, limit=8):
         return []
 
 
-def _production_metrics(flags, today):
+def _production_metrics(flags, today, *, user=None):
     if not flags["can_view_production"]:
         return {"delayed_count": 0, "attention_rows": [], "qc_delayed_count": 0}
     try:
-        production_rows = [
-            {
-                "order": order,
-                "operational_status": get_production_operational_status(order),
-            }
-            for order in ProductionOrder.objects.select_related("customer")
-            .prefetch_related("stages", "shipments")
-            .order_by("bulk_deadline", "-updated_at")
-        ]
+        from django.contrib.auth import get_user_model
+        from django.db.models import OuterRef, Subquery, Value
+        from crm.services.platform_tools import display_rows_subquery, display_rows
+        # Only past-deadline orders can contribute; retain the existing status resolver.
+        orders = ProductionOrder.objects.filter(bulk_deadline__lt=today).select_related("customer").order_by("bulk_deadline", "-updated_at")
+        if user is not None:
+            stages = ProductionStage.objects.filter(order_id=OuterRef("pk"))
+            shipments = Shipment.objects.filter(order_id=OuterRef("pk"))
+            orders = orders.annotate(_display_stages=display_rows_subquery(stages), _display_shipments=display_rows_subquery(shipments))
+            qc = ProductionStage.objects.filter(stage_key="qc", planned_end__lt=today).exclude(status="done").order_by().values(bucket=Value(1)).annotate(total=Count("pk")).values("total")
+            widgets = get_user_model().objects.filter(pk=user.pk).annotate(orders=display_rows_subquery(orders), qc_count=Subquery(qc)).values("orders", "qc_count").get()
+            orders = display_rows(widgets["orders"], ProductionOrder)
+            for order in orders:
+                order._prefetched_objects_cache = {"stages": display_rows(order._display_stages, ProductionStage), "shipments": display_rows(order._display_shipments, Shipment)}
+            qc_delayed_count = widgets["qc_count"] or 0
+        else:
+            orders = orders.prefetch_related("stages", "shipments")
+            qc_delayed_count = ProductionStage.objects.filter(stage_key="qc", planned_end__lt=today).exclude(status="done").count()
+        production_rows = [{"order": order, "operational_status": get_production_operational_status(order)} for order in orders]
         delayed_rows = [
             row for row in production_rows
             if row["order"].bulk_deadline
@@ -236,7 +254,6 @@ def _production_metrics(flags, today):
             }
             for order in [row["order"] for row in delayed_rows[:8]]
         ]
-        qc_delayed_count = ProductionStage.objects.filter(stage_key="qc", planned_end__lt=today).exclude(status="done").count()
         return {"delayed_count": len(delayed_rows), "attention_rows": rows, "qc_delayed_count": qc_delayed_count}
     except (OperationalError, ProgrammingError):
         return {"delayed_count": 0, "attention_rows": [], "qc_delayed_count": 0}
@@ -252,6 +269,7 @@ def _shipment_metrics(flags, today):
             .filter(Q(ship_date__lt=today) | Q(tracking_number=""))
             .order_by("ship_date", "-updated_at")
         )
+        issues = list(issue_qs.annotate(_issue_count=Window(Count("pk")))[:8])
         rows = [
             {
                 "label": str(shipment),
@@ -260,9 +278,9 @@ def _shipment_metrics(flags, today):
                 "url": _safe_reverse("shipment_detail", shipment.pk),
                 "tone": "warn",
             }
-            for shipment in issue_qs[:8]
+            for shipment in issues
         ]
-        return {"issue_count": issue_qs.count(), "issue_rows": rows}
+        return {"issue_count": issues[0]._issue_count if issues else 0, "issue_rows": rows}
     except (OperationalError, ProgrammingError):
         return {"issue_count": 0, "issue_rows": []}
 
@@ -272,8 +290,12 @@ def _inventory_metrics(flags, limit=8):
         return {"low_count": 0, "critical_count": 0, "rows": []}
     try:
         active = InventoryItem.objects.filter(is_active=True)
-        low_qs = active.filter(Q(quantity__lte=F("reorder_level")) | Q(reorder_level=0, quantity__lte=F("min_level"))).order_by("quantity", "name")
-        critical_qs = active.filter(Q(quantity__lt=0) | Q(quantity__lte=F("minimum_stock")) | Q(minimum_stock=0, quantity__lte=F("min_level"))).order_by("quantity", "name")
+        from django.db.models import Case, When, Value
+        low = Q(quantity__lte=F("reorder_level")) | Q(reorder_level=0, quantity__lte=F("min_level"))
+        critical = Q(quantity__lt=0) | Q(quantity__lte=F("minimum_stock")) | Q(minimum_stock=0, quantity__lte=F("min_level"))
+        items = list(active.annotate(_is_low=Case(When(low, then=Value(1)), default=Value(0)),
+            _low_count=Window(Count("pk", filter=low)), _critical_count=Window(Count("pk", filter=critical))
+            ).order_by("-_is_low", "quantity", "name")[:max(1, limit)])
         rows = [
             {
                 "label": _inventory_label(item),
@@ -282,14 +304,14 @@ def _inventory_metrics(flags, limit=8):
                 "url": _safe_reverse("inventory_detail", item.pk),
                 "tone": "bad" if item.quantity <= item.effective_minimum_stock else "warn",
             }
-            for item in low_qs[:limit]
+            for item in items[:limit] if item._is_low
         ]
-        return {"low_count": low_qs.count(), "critical_count": critical_qs.count(), "rows": rows}
+        return {"low_count": items[0]._low_count if items else 0, "critical_count": items[0]._critical_count if items else 0, "rows": rows}
     except (OperationalError, ProgrammingError):
         return {"low_count": 0, "critical_count": 0, "rows": []}
 
 
-def _automation_alerts(flags, limit=8):
+def _automation_alert_query(flags, limit=8):
     visible = set()
     if flags["can_view_financials"]:
         visible.add("invoice")
@@ -299,14 +321,12 @@ def _automation_alerts(flags, limit=8):
         visible.add("inventory")
     if flags["can_view_lifecycle"]:
         visible.add("lifecycle")
-    if not visible:
-        return []
+    return AutomationNotification.objects.filter(is_resolved=False, rule_type__in=visible).select_related("rule").order_by("is_read", "-updated_at")[:limit]
+
+
+def _automation_alerts(flags, limit=8, *, display=None):
     try:
-        return list(
-            AutomationNotification.objects.filter(is_resolved=False, rule_type__in=visible)
-            .select_related("rule")
-            .order_by("is_read", "-updated_at")[:limit]
-        )
+        return display["alerts"] if display is not None else list(_automation_alert_query(flags, limit))
     except (OperationalError, ProgrammingError):
         return []
 
@@ -344,15 +364,12 @@ def _profit_rows(flags, limit=5, *, invoice_qs=None):
         return []
 
 
-def _most_profitable_invoice(flags, *, invoice_qs=None):
-    if not flags["can_view_profit"]:
-        return None
-    try:
-        profit_expr = ExpressionWrapper(
-            F("total_amount") - F("sewing_charge") - F("other_internal_cost"),
-            output_field=DecimalField(max_digits=14, decimal_places=2),
-        )
-        invoices = list(
+def _best_profit_query(invoice_qs):
+    profit_expr = ExpressionWrapper(
+        F("total_amount") - F("sewing_charge") - F("other_internal_cost"),
+        output_field=DecimalField(max_digits=14, decimal_places=2),
+    )
+    return (
             _invoice_source(invoice_qs)
             .select_related("customer")
             .annotate(ai_profit=profit_expr)
@@ -362,7 +379,14 @@ def _most_profitable_invoice(flags, *, invoice_qs=None):
             ))
             .filter(currency_rank=1)
             .order_by("currency")
-        )
+    )
+
+
+def _most_profitable_invoice(flags, *, invoice_qs=None, display=None):
+    if not flags["can_view_profit"]:
+        return None
+    try:
+        invoices = list(_best_profit_query(invoice_qs)) if display is None else display["best_profit"]
         if not invoices:
             return None
         return {
@@ -376,12 +400,9 @@ def _most_profitable_invoice(flags, *, invoice_qs=None):
         return None
 
 
-def _top_customer_this_month(flags, today, *, invoice_qs=None):
-    if not flags["can_view_financials"]:
-        return None
-    try:
-        month_start = today.replace(day=1)
-        rows = list(
+def _top_customer_query(invoice_qs, today):
+    month_start = today.replace(day=1)
+    return (
             _invoice_source(invoice_qs)
             .filter(issue_date__gte=month_start)
             .values("currency", "customer_id", "customer__account_brand", "customer__contact_name")
@@ -392,7 +413,14 @@ def _top_customer_this_month(flags, today, *, invoice_qs=None):
             ))
             .filter(currency_rank=1)
             .order_by("currency")
-        )
+    )
+
+
+def _top_customer_this_month(flags, today, *, invoice_qs=None, display=None):
+    if not flags["can_view_financials"]:
+        return None
+    try:
+        rows = list(_top_customer_query(invoice_qs, today)) if display is None else display["top_customer"]
         if not rows:
             return None
         return {
@@ -406,23 +434,8 @@ def _top_customer_this_month(flags, today, *, invoice_qs=None):
         return None
 
 
-def _recommendations(flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics, limit=12, *, invoice_qs=None):
-    recommendations = []
-
-    for row in invoice_metrics.get("overdue_rows", [])[:4]:
-        recommendations.append({"title": f"Contact customer for overdue payment: {row['label']}", "detail": row["detail"], "priority": 100, "tone": "bad", "url": row["url"]})
-    for row in inventory_metrics.get("rows", [])[:4]:
-        recommendations.append({"title": f"Reorder {row['label']}", "detail": row["detail"], "priority": 92 if row["tone"] == "bad" else 82, "tone": row["tone"], "url": row["url"]})
-    for row in production_metrics.get("attention_rows", [])[:4]:
-        recommendations.append({"title": f"Review production order: {row['label']}", "detail": row["detail"], "priority": 88 if row["tone"] == "bad" else 72, "tone": row["tone"], "url": row["url"]})
-    for row in shipment_metrics.get("issue_rows", [])[:3]:
-        recommendations.append({"title": f"Update shipment: {row['label']}", "detail": row["detail"], "priority": 78, "tone": "warn", "url": row["url"]})
-    for row in quotation_rows[:3]:
-        recommendations.append({"title": f"Follow up quotation {row['label']}", "detail": row["detail"], "priority": 70, "tone": "warn", "url": row["url"]})
-
-    if flags["can_view_profit"]:
-        try:
-            low_margin = (
+def _low_margin_query(invoice_qs):
+    return (
                 _invoice_source(invoice_qs)
                 .filter(total_amount__gt=0)
                 .select_related("customer")
@@ -440,8 +453,28 @@ def _recommendations(flags, invoice_metrics, quotation_rows, production_metrics,
                 )
                 .filter(ai_profit__lt=F("ai_margin_floor"))
                 .order_by("ai_profit", "-total_amount")
-                .first()
-            )
+                [:1]
+    )
+
+
+def _recommendations(flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics, limit=12, *, invoice_qs=None, display=None):
+    recommendations = []
+
+    for row in invoice_metrics.get("overdue_rows", [])[:4]:
+        recommendations.append({"title": f"Contact customer for overdue payment: {row['label']}", "detail": row["detail"], "priority": 100, "tone": "bad", "url": row["url"]})
+    for row in inventory_metrics.get("rows", [])[:4]:
+        recommendations.append({"title": f"Reorder {row['label']}", "detail": row["detail"], "priority": 92 if row["tone"] == "bad" else 82, "tone": row["tone"], "url": row["url"]})
+    for row in production_metrics.get("attention_rows", [])[:4]:
+        recommendations.append({"title": f"Review production order: {row['label']}", "detail": row["detail"], "priority": 88 if row["tone"] == "bad" else 72, "tone": row["tone"], "url": row["url"]})
+    for row in shipment_metrics.get("issue_rows", [])[:3]:
+        recommendations.append({"title": f"Update shipment: {row['label']}", "detail": row["detail"], "priority": 78, "tone": "warn", "url": row["url"]})
+    for row in quotation_rows[:3]:
+        recommendations.append({"title": f"Follow up quotation {row['label']}", "detail": row["detail"], "priority": 70, "tone": "warn", "url": row["url"]})
+
+    if flags["can_view_profit"]:
+        try:
+            candidates = list(_low_margin_query(invoice_qs)) if display is None else display["low_margin"]
+            low_margin = candidates[0] if candidates else None
             if low_margin:
                 recommendations.append(
                     {
@@ -562,17 +595,38 @@ def _question_answer(question, flags, invoice_metrics, quotation_rows, productio
     }
 
 
+def _invoice_display_batch(user, flags, today, invoice_qs):
+    from django.contrib.auth import get_user_model
+    from crm.services.platform_tools import display_rows_subquery, display_rows, display_values
+    queries = {"alerts": (_automation_alert_query(flags), None)}
+    if flags["can_view_financials"]:
+        totals, overdue = _invoice_metric_queries(invoice_qs, today)
+        queries.update(totals=(totals, ("currency", "invoiced", "outstanding", "overdue_count")),
+                       overdue=(overdue, None),
+                       top_customer=(_top_customer_query(invoice_qs, today), ("currency", "customer_id", "customer__account_brand", "customer__contact_name", "revenue", "invoice_count")))
+    if flags["can_view_profit"]:
+        queries.update(best_profit=(_best_profit_query(invoice_qs), None), low_margin=(_low_margin_query(invoice_qs), None))
+    if not queries:
+        return {}
+    row = get_user_model().objects.filter(pk=user.pk).annotate(**{
+        name: display_rows_subquery(query, values=columns) for name, (query, columns) in queries.items()
+    }).values(*queries).get()
+    return {name: display_values(row[name], query) if columns else display_rows(row[name], query.model, annotations=query.query.annotations)
+            for name, (query, columns) in queries.items()}
+
+
 def build_ai_operations_context(user, question=""):
     today = timezone.localdate()
     flags = _access_flags(user)
     invoice_qs = scope_invoices_for_user(Invoice.objects.exclude(status="cancelled"), user)
-    invoice_metrics = _invoice_metrics(flags, today, invoice_qs=invoice_qs)
+    display = _invoice_display_batch(user, flags, today, invoice_qs)
+    invoice_metrics = _invoice_metrics(flags, today, invoice_qs=invoice_qs, display=display)
     quotation_rows = _quotation_rows(flags, today)
-    production_metrics = _production_metrics(flags, today)
+    production_metrics = _production_metrics(flags, today, user=user)
     shipment_metrics = _shipment_metrics(flags, today)
     inventory_metrics = _inventory_metrics(flags)
-    automation_alerts = _automation_alerts(flags)
-    recommendations = _recommendations(flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics, invoice_qs=invoice_qs)
+    automation_alerts = _automation_alerts(flags, display=display)
+    recommendations = _recommendations(flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics, invoice_qs=invoice_qs, display=display)
     risk_score = _risk_score(invoice_metrics, production_metrics, shipment_metrics, inventory_metrics, quotation_rows)
 
     daily_summary = [
@@ -597,10 +651,10 @@ def build_ai_operations_context(user, question=""):
         risk_cards.append({"title": "Quotation follow-up", **row})
 
     insights = []
-    top_customer = _top_customer_this_month(flags, today, invoice_qs=invoice_qs)
+    top_customer = _top_customer_this_month(flags, today, invoice_qs=invoice_qs, display=display)
     if top_customer:
         insights.append({"title": "Top customers by currency this month", **top_customer})
-    profitable_invoice = _most_profitable_invoice(flags, invoice_qs=invoice_qs)
+    profitable_invoice = _most_profitable_invoice(flags, invoice_qs=invoice_qs, display=display)
     if profitable_invoice:
         insights.append({"title": "Highest estimated invoice profit by currency", **profitable_invoice})
     if risk_cards:

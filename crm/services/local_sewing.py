@@ -135,8 +135,7 @@ def calculate_local_sewing(order, *, stages=None):
     }
 
 
-def summarize_local_sewing_orders(queryset=None):
-    """Return one native-BDT aggregate for dashboard and report consumers."""
+def local_sewing_summary_query(queryset=None):
     queryset = local_sewing_queryset(queryset)
     money_field = DecimalField(max_digits=24, decimal_places=4)
     revenue_expression = ExpressionWrapper(
@@ -157,7 +156,7 @@ def summarize_local_sewing_orders(queryset=None):
         | Q(operational_status__in=CANCELLED_OPERATIONAL_STATUSES)
     )
     cost_filter = Q(sewing_cost_per_piece_bdt__gt=0)
-    totals = queryset.aggregate(
+    return queryset.order_by().values(_summary_group=Value(1)).annotate(
         order_count=Count("id"),
         in_progress_count=Count("id", filter=~inactive_filter),
         completed_count=Count("id", filter=completed_filter),
@@ -175,6 +174,15 @@ def summarize_local_sewing_orders(queryset=None):
         ),
         **_workflow_count_aggregates(),
     )
+
+
+def summarize_local_sewing_orders(queryset=None, *, totals=None):
+    """Return one native-BDT aggregate using the unchanged accounting formulas."""
+    if totals is None:
+        rows = list(local_sewing_summary_query(queryset)[:1])
+        totals = rows[0] if rows else {}
+    if not totals:
+        totals = dict.fromkeys(("order_count", "in_progress_count", "completed_count", "revenue", "costed_order_count", "costed_revenue", "cost", "approved_count", "pending_approval_count", "rejected_count"), 0)
     revenue = _money(totals["revenue"])
     cost = _money(totals["cost"])
     costed_revenue = _money(totals["costed_revenue"])

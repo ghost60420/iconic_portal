@@ -96,16 +96,20 @@ def with_pipeline_value(queryset, annotation_name="pipeline_value"):
     )
 
 
-def summarize_pipeline(queryset=None, *, apply_open_definition=True):
-    """Return the shared count and native-currency totals for pipeline widgets."""
+def pipeline_summary_query(queryset=None, *, apply_open_definition=True):
     queryset = queryset if queryset is not None else Opportunity.objects.all()
     if apply_open_definition:
         queryset = open_pipeline_queryset(queryset)
-    grouped = (
+    return (
         with_pipeline_value(queryset)
         .values("pipeline_currency")
         .annotate(amount=Sum("pipeline_value"), count=Count("id"))
     )
+
+
+def summarize_pipeline(queryset=None, *, apply_open_definition=True, rows=None):
+    """Return the shared count and native-currency totals for pipeline widgets."""
+    grouped = pipeline_summary_query(queryset, apply_open_definition=apply_open_definition) if rows is None else rows
     totals = defaultdict(lambda: {"amount": Decimal("0")})
     count = 0
     for row in grouped:

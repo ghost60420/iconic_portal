@@ -1,6 +1,8 @@
 import logging
 
 from django.db.utils import OperationalError, ProgrammingError
+from django.db.models import Count, Subquery, Value
+from django.template.loader import render_to_string
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_GET
@@ -24,14 +26,16 @@ def _safe_fetch(fetcher, fallback, label: str):
 
 
 def _iconic_ai_brain_related_data(lead):
-    opportunities = _safe_fetch(
-        lambda: lead.opportunities.all().order_by("-created_date", "-id"),
-        [],
-        "opportunities",
-    )
-    comments = _safe_fetch(lambda: _chatter_for_lead(lead), [], "comments")
-    tasks = _safe_fetch(lambda: lead.tasks.all(), [], "tasks")
-    activities = _safe_fetch(lambda: lead.activities.all(), [], "activities")
+    # The summary uses only these counts; do not load years of full related rows.
+    def count_query(queryset):
+        return Subquery(queryset.order_by().values(bucket=Value(1)).annotate(total=Count("pk", distinct=True)).values("total"))
+    counts = _safe_fetch(lambda: Lead.objects.filter(pk=lead.pk).annotate(
+        opportunity_count=count_query(lead.opportunities.all()),
+        comment_count=count_query(_chatter_for_lead(lead)),
+        task_count=count_query(lead.tasks.all()),
+    ).values_list("opportunity_count", "comment_count", "task_count").get(), (0, 0, 0), "related counts")
+    opportunities, comments, tasks = (range(count or 0) for count in counts)
+    activities = _safe_fetch(lambda: list(lead.activities.all()[:3]), [], "activities")
     insights = _safe_fetch(lambda: list(lead.ai_insights.all()[:1]), [], "insights")
     return {
         "opportunities": opportunities,
@@ -56,14 +60,15 @@ def iconic_ai_brain_refresh(request, pk):
         logger.exception("iconic_ai_brain_refresh: build failed for lead %s", pk)
         return HttpResponse("Iconic AI Brain refresh failed.", status=500)
 
-    return render(
-        request,
+    # This read-only fragment has no navigation, user controls or CSRF form.
+    # Rendering the full-page context processors here fetched invisible widgets.
+    return HttpResponse(render_to_string(
         "crm/partials/iconic_ai_brain.html",
         {
             "brain": brain,
             "lead": lead,
         },
-    )
+    ))
 
 
 @require_GET

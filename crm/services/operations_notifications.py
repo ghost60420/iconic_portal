@@ -648,20 +648,18 @@ def visible_notifications(user):
     if has_operations_role(user, ROLE_SALES) and not has_operations_role(
         user, ROLE_CEO, ROLE_MANAGER, ROLE_ADMIN
     ):
-        lead_type = ContentType.objects.get_for_model(Lead)
-        opportunity_type = ContentType.objects.get_for_model(Opportunity)
-        costing_type = ContentType.objects.get_for_model(CostingHeader)
         scoped_leads = scope_sales_leads(Lead.objects.all(), user).values("pk")
         scoped_opportunities = scope_sales_opportunities(Opportunity.objects.all(), user).values("pk")
         scoped_costings = CostingHeader.objects.filter(
             opportunity_id__in=scope_sales_opportunities(Opportunity.objects.all(), user).values("pk")
         ).values("pk")
-        scoped_types = (lead_type.pk, opportunity_type.pk, costing_type.pk)
+        # Join the existing content type instead of issuing three cold lookups.
+        scoped_type = Q(record_content_type__app_label="crm", record_content_type__model__in=("lead", "opportunity", "costingheader"))
         queryset = queryset.filter(
-            ~Q(record_content_type_id__in=scoped_types)
-            | Q(record_content_type=lead_type, record_object_id__in=scoped_leads)
-            | Q(record_content_type=opportunity_type, record_object_id__in=scoped_opportunities)
-            | Q(record_content_type=costing_type, record_object_id__in=scoped_costings)
+            ~scoped_type
+            | Q(record_content_type__app_label="crm", record_content_type__model="lead", record_object_id__in=scoped_leads)
+            | Q(record_content_type__app_label="crm", record_content_type__model="opportunity", record_object_id__in=scoped_opportunities)
+            | Q(record_content_type__app_label="crm", record_content_type__model="costingheader", record_object_id__in=scoped_costings)
         )
     return queryset
 

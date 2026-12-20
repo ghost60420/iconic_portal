@@ -83,9 +83,9 @@ def platform_record_tools(request):
         descriptor = descriptor_from_request(request)
         if not descriptor:
             return payload
-        content_type = ContentType.objects.get_for_model(descriptor["record"])
         is_favorite = descriptor.get("is_favorite")
         if is_favorite is None:
+            content_type = ContentType.objects.get_for_model(descriptor["record"])
             is_favorite = FavoriteRecord.objects.filter(
                 user=user,
                 content_type=content_type,

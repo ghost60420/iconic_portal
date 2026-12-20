@@ -11,6 +11,7 @@ from crm.services.order_lifecycle import lifecycle_timeline_steps
 LIFECYCLE_SELECT_RELATED = (
     "customer",
     "lead",
+    "lead__assigned_to",
     "opportunity",
     "costing",
     "quotation",
@@ -177,15 +178,70 @@ def _first_or_none(queryset):
 
 def _invoice_workflow_relationships(opportunity):
     """Read invoice workflow counts without joining independent one-to-many rows."""
-    costings = CostingHeader.objects.filter(opportunity_id=OuterRef("pk"))
-    quick_costings = QuickCosting.objects.filter(opportunity_id=OuterRef("pk"))
+    if hasattr(opportunity, "_display_relationship_summary"):
+        return opportunity._display_relationship_summary
     return Opportunity.objects.filter(pk=opportunity.pk).annotate(
+        **workflow_relationship_annotations()
+    ).values("advanced_count", "quick_count", "has_active_quick", "has_production", "has_shipment").first()
+
+
+def workflow_relationship_annotations(opportunity_field="pk"):
+    """Attach the existing workflow summary to a record already being loaded."""
+    costings = CostingHeader.objects.filter(opportunity_id=OuterRef(opportunity_field))
+    quick_costings = QuickCosting.objects.filter(opportunity_id=OuterRef(opportunity_field))
+    return dict(
         advanced_count=Subquery(costings.order_by().values("opportunity_id").annotate(total=Count("pk")).values("total")),
         quick_count=Subquery(quick_costings.order_by().values("opportunity_id").annotate(total=Count("pk")).values("total")),
         has_active_quick=Exists(quick_costings.exclude(status__in=QuickCosting.INACTIVE_REPORTING_STATUSES)),
-        has_production=Exists(ProductionOrder.objects.filter(opportunity_id=OuterRef("pk"))),
-        has_shipment=Exists(Shipment.objects.filter(opportunity_id=OuterRef("pk"))),
-    ).values("advanced_count", "quick_count", "has_active_quick", "has_production", "has_shipment").first()
+        has_production=Exists(ProductionOrder.objects.filter(opportunity_id=OuterRef(opportunity_field))),
+        has_shipment=Exists(Shipment.objects.filter(opportunity_id=OuterRef(opportunity_field))),
+    )
+
+
+def workflow_display_annotations(opportunity_field="pk", *, include_invoices=True):
+    """Load navigation fallbacks with the parent record, preserving their ordering."""
+    from crm.services.platform_tools import display_rows_subquery
+    invoice = Invoice.objects.select_related("order", "order__product", "customer").order_by("-created_at", "-id")
+    shipments = Shipment.objects.select_related("order", "order__product", "customer").order_by("-ship_date", "-created_at", "-id")
+    costing = CostingHeader.objects.filter(opportunity_id=OuterRef(opportunity_field)).select_related("customer").order_by("-updated_at", "-id")
+    quick = QuickCosting.objects.filter(opportunity_id=OuterRef(opportunity_field)).exclude(status__in=QuickCosting.INACTIVE_REPORTING_STATUSES).order_by("-revision_number", "-updated_at", "-id")
+    production = ProductionOrder.objects.filter(opportunity_id=OuterRef(opportunity_field)).select_related("customer", "product").order_by("-created_at", "-id")
+    customer_fields = ("customer__id", "customer__account_brand", "customer__contact_name")
+    production_fields = ("id", "opportunity_id", "customer_id", "product_id", "order_code", "title", "style_name", "qty_total", "bulk_deadline", "status", "created_at", "updated_at")
+    order_fields = tuple("order__" + name for name in production_fields) + ("order__product__id", "order__product__name")
+    invoice = invoice.only(*[field.attname for field in Invoice._meta.concrete_fields], *customer_fields, *order_fields)
+    shipments = shipments.only(*[field.attname for field in Shipment._meta.concrete_fields], *customer_fields, *order_fields)
+    costing = costing.only("id", "opportunity_id", "customer_id", "status", "quotation_status", "quotation_number", "quoted_at", "style_name", "style_code", "product_type", "order_quantity", "updated_at", "created_at", *customer_fields)
+    quick = quick.only("id", "opportunity_id", "costing_type", "status", "quotation_number", "quoted_at", "quotation_revision_required", "revision_number", "updated_at", "created_at")
+    production = production.only(*production_fields, *customer_fields, "product__id", "product__name")
+    if include_invoices:
+        costing = costing.annotate(_workflow_invoice=display_rows_subquery(invoice.filter(costing_header_id=OuterRef("pk"))[:1]))
+        quick = quick.annotate(_workflow_invoice=display_rows_subquery(invoice.filter(quick_costing_id=OuterRef("pk"))[:1]))
+        production = production.annotate(_workflow_invoice=display_rows_subquery(invoice.filter(order_id=OuterRef("pk"))[:1]))
+    return {
+        "_workflow_costing": display_rows_subquery(costing[:1]),
+        "_workflow_quick": display_rows_subquery(quick[:1]),
+        "_workflow_production": display_rows_subquery(production.annotate(
+            _workflow_shipment=display_rows_subquery(shipments.filter(order_id=OuterRef("pk"))[:1]))[:1]),
+        "_workflow_shipment": display_rows_subquery(shipments.filter(opportunity_id=OuterRef(opportunity_field))[:1]),
+    }
+
+
+def attach_workflow_display(record, opportunity):
+    if opportunity is not None:
+        for name in ("_workflow_costing", "_workflow_quick", "_workflow_production", "_workflow_shipment"):
+            setattr(opportunity, name, getattr(record, name))
+
+
+def _display_first(record, name, model, queryset):
+    if record is not None and hasattr(record, name):
+        from crm.services.platform_tools import display_rows
+        rows = display_rows(getattr(record, name), model)
+        result = rows[0] if rows else None
+        if result is not None and isinstance(record, Opportunity) and hasattr(result, "opportunity_id") and result.opportunity_id == record.pk:
+            result.opportunity = record
+        return result
+    return _first_or_none(queryset)
 
 
 def find_workflow_lifecycle(
@@ -313,7 +369,7 @@ def _hydrate_links(
     if relationships is None and invoice and opportunity:
         relationships = _invoice_workflow_relationships(opportunity)
     if opportunity and not costing and (relationships is None or relationships["advanced_count"]):
-        costing = _first_or_none(
+        costing = _display_first(opportunity, "_workflow_costing", CostingHeader,
             CostingHeader.objects.select_related("opportunity", "customer")
             .filter(opportunity=opportunity)
             .order_by("-updated_at", "-id")
@@ -322,7 +378,7 @@ def _hydrate_links(
     if opportunity:
         advanced_costing_count = (relationships["advanced_count"] or 0) if relationships is not None else CostingHeader.objects.filter(opportunity=opportunity).count()
         if not quick_costing and (relationships is None or relationships["has_active_quick"]):
-            quick_costing = _first_or_none(
+            quick_costing = _display_first(opportunity, "_workflow_quick", QuickCosting,
                 QuickCosting.objects.select_related("opportunity", "created_by")
                 .filter(opportunity=opportunity)
                 .exclude(status__in=QuickCosting.INACTIVE_REPORTING_STATUSES)
@@ -332,17 +388,17 @@ def _hydrate_links(
         if _is_quotation(quick_costing):
             quotation = _latest_by_updated_at(quotation, quick_costing)
     if quick_costing and not invoice and not getattr(quick_costing, "_workflow_invoice_resolved", False):
-        invoice = _first_or_none(
+        invoice = _display_first(quick_costing, "_workflow_invoice", Invoice,
             quick_costing.invoices.select_related("order", "customer", "costing_header", "quick_costing")
             .order_by("-created_at", "-id")
         )
     if costing and not invoice:
-        invoice = _first_or_none(
+        invoice = _display_first(costing, "_workflow_invoice", Invoice,
             costing.invoices.select_related("order", "customer", "costing_header")
             .order_by("-created_at", "-id")
         )
     if opportunity and not production_order and (relationships is None or relationships["has_production"]):
-        production_order = _first_or_none(
+        production_order = _display_first(opportunity, "_workflow_production", ProductionOrder,
             ProductionOrder.objects.select_related("lead", "opportunity", "customer", "costing_header")
             .filter(opportunity=opportunity)
             .order_by("-created_at", "-id")
@@ -350,17 +406,17 @@ def _hydrate_links(
     if invoice and not production_order:
         production_order = getattr(invoice, "order", None)
     if production_order and not invoice:
-        invoice = _first_or_none(
+        invoice = _display_first(production_order, "_workflow_invoice", Invoice,
             production_order.invoices.select_related("customer", "order", "costing_header")
             .order_by("-created_at", "-id")
         )
     if production_order and not shipment:
-        shipment = _first_or_none(
+        shipment = _display_first(production_order, "_workflow_shipment", Shipment,
             production_order.shipments.select_related("order", "opportunity", "customer")
             .order_by("-ship_date", "-created_at", "-id")
         )
     if opportunity and not shipment and (relationships is None or relationships["has_shipment"]):
-        shipment = _first_or_none(
+        shipment = _display_first(opportunity, "_workflow_shipment", Shipment,
             Shipment.objects.select_related("order", "opportunity", "customer")
             .filter(opportunity=opportunity)
             .order_by("-ship_date", "-created_at", "-id")
@@ -670,8 +726,9 @@ def build_workflow_visibility_context(
     shipment=None,
     lifecycle=None,
     relationship_summary=None,
+    lifecycle_resolved=False,
 ):
-    if not lifecycle:
+    if not lifecycle and not lifecycle_resolved:
         lifecycle = find_workflow_lifecycle(
             lead=lead,
             opportunity=opportunity,

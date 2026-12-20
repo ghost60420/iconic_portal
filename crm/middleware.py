@@ -108,6 +108,20 @@ class ReadOnlyRoleMiddleware:
 
     def __call__(self, request):
         user = getattr(request, "user", None)
+        # Prepare only the Step 2D surfaces; unrelated modules retain their path.
+        if user and getattr(user, "is_authenticated", False) and request.method == "GET":
+            from django.urls import resolve, Resolver404
+            from crm.services.operations_permissions import prepare_request_permissions
+            try:
+                route = resolve(request.path_info).url_name
+            except Resolver404:
+                route = ""
+            if route in {
+                "opportunity_detail", "invoice_view", "quick_costing_detail", "invoice_list",
+                "customers_list", "invoice_payment_add", "lead_iconic_ai_brain_refresh",
+                "lead_iconic_ai_brain_email_draft", "ai_operations_assistant", "financial_exception_detail",
+            }:
+                prepare_request_permissions(user)
         if user and getattr(user, "is_authenticated", False) and not user.is_superuser:
             from crm.permissions import operations_group_names
 

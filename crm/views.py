@@ -3282,9 +3282,9 @@ def _chatter_for_opportunity(opportunity, user=None):
     return (
         LeadComment.objects.select_related("lead", "opportunity", "production", "author_user", "author_user__employee_profile")
         .filter(
-            Q(opportunity=opportunity)
-            | Q(production__opportunity=opportunity)
-            | Q(lead=lead, opportunity__isnull=True, production__isnull=True)
+            Q(opportunity_id=opportunity.pk)
+            | Q(production__opportunity_id=opportunity.pk)
+            | Q(lead_id=lead.pk if lead else None, opportunity__isnull=True, production__isnull=True)
         )
         .order_by("-pinned", "-created_at")
         .distinct()
@@ -4073,9 +4073,63 @@ def _opportunity_costing_status(advanced_count, quick_count):
 
 
 def opportunity_detail(request, pk):
+    from crm.services.platform_tools import display_rows, display_rows_subquery
+    from crm.models import CostingLineItem
+    from django.contrib.contenttypes.models import ContentType
+    from django.db.models import CharField
+    from django.db.models.functions import Cast, Coalesce
+    from crm.services.production_approval import APPROVAL_FIELD
+    from crm.services.workflow_visibility import workflow_display_annotations
+    read_panels = request.method == "GET"
+    internal = can_view_lifecycle_profit(request.user)
+    parent = Opportunity(pk=OuterRef("pk"), lead_id=OuterRef("lead_id"))
+    parent._state.fields_cache["lead"] = Lead(pk=OuterRef("lead_id"))
+    header_rows = CostingHeader.objects.filter(opportunity_id=OuterRef("pk")).select_related("smv").annotate(
+        opportunity_costing_count=models.Window(expression=Count("pk")),
+        _display_lines=display_rows_subquery(CostingLineItem.objects.filter(costing_id=OuterRef("pk"))),
+    ).order_by("-updated_at", "-id")[:1]
+    revision_rows = QuickCosting.objects.filter(
+        Q(pk=OuterRef("_display_root")) | Q(revision_root_id=OuterRef("_display_root"))
+    ).order_by("-revision_number", "-created_at", "-pk")
+    invoice_rows = with_invoice_payment_summary_states(invoice_queryset_for_opportunity(parent).select_related(None).select_related("customer", "quick_costing", "costing_header", "order")).annotate(
+        _display_root=Coalesce("quick_costing__revision_root_id", "quick_costing_id"),
+        _display_latest_revision=Subquery(revision_rows.values("pk")[:1]),
+    )
+    quick_rows = QuickCosting.objects.filter(opportunity_id=OuterRef("pk")).annotate(
+        _display_root=Coalesce("revision_root_id", "pk"),
+        _display_latest_revision=Subquery(revision_rows.values("pk")[:1]),
+    ).order_by("-updated_at", "-id")
+    panels = {
+        "tasks": OpportunityTask.objects.filter(opportunity_id=OuterRef("pk")).order_by("status", "due_date", "-created_at"),
+        "files": OpportunityFile.objects.filter(opportunity_id=OuterRef("pk")).order_by("-uploaded_at"),
+        "documents": OpportunityDocument.objects.filter(opportunity_id=OuterRef("pk"), doc_type__in=["costing_pdf", "costing_excel", "costing_other"]).order_by("-uploaded_at"),
+        "headers": header_rows,
+        "quicks": quick_rows,
+        "assignees": _active_crm_user_options(),
+        "comments": _chatter_for_opportunity(parent).only(
+            *[field.attname for field in LeadComment._meta.concrete_fields],
+            "lead__id", "opportunity__id", "production__id",
+            "author_user__id", "author_user__username", "author_user__first_name", "author_user__last_name",
+            "author_user__employee_profile__id", "author_user__employee_profile__user_id",
+            "author_user__employee_profile__display_name", "author_user__employee_profile__profile_photo", "author_user__employee_profile__position",
+        ),
+        "activities": LeadActivity.objects.filter(lead_id=OuterRef("lead_id")).order_by("-created_at")[:8],
+        "agents": AIAgent.objects.all(),
+        "shipments": Shipment.objects.filter(opportunity_id=OuterRef("pk")).select_related("order", "customer").order_by("-ship_date", "-created_at"),
+        "production": ProductionOrder.objects.filter(opportunity_id=OuterRef("pk")).order_by("-created_at", "-id"),
+        "invoices": invoice_rows,
+        "approval": CRMAuditLog.objects.filter(module="opportunities", record_id=Cast(OuterRef("pk"), output_field=CharField()), action_type=CRMAuditLog.ACTION_APPROVED, field_name=APPROVAL_FIELD).select_related("actor")[:1],
+        "images": reference_images_for_opportunity(parent).select_related(None),
+        "timeline": CRMAuditLog.objects.filter(module="opportunities", record_id=Cast(OuterRef("pk"), output_field=CharField())).select_related("actor", "actor__employee_profile").order_by("-created_at", "-id")[:50],
+    } if read_panels else {}
+    if read_panels and not internal:
+        panels["documents"] = OpportunityDocument.objects.none()
+    def panel(name):
+        return display_rows(getattr(opportunity, "_display_" + name), panels[name].model)
     opportunity = get_object_or_404(
         scope_sales_opportunities(
-            _with_opportunity_kpi_value(Opportunity.objects.select_related("lead", "lead__assigned_to", "customer", "assigned_to")).annotate(
+            _with_opportunity_kpi_value(Opportunity.objects.select_related("lead", "lead__assigned_to", "lead__assigned_to__employee_profile", "customer", "assigned_to", "archived_by")).annotate(
+                _record_content_type_id=Subquery(ContentType.objects.filter(app_label="crm", model="opportunity").values("pk")[:1]),
                 _current_user_favorite=Exists(FavoriteRecord.objects.filter(
                     user_id=request.user.pk,
                     content_type__app_label=Opportunity._meta.app_label,
@@ -4087,7 +4141,7 @@ def opportunity_detail(request, pk):
                 )),
             ),
             request.user,
-        ),
+        ).annotate(**({**{"_display_" + key: display_rows_subquery(query) for key, query in panels.items()}, **workflow_display_annotations()} if read_panels else {})),
         pk=pk,
     )
     remember_permitted_record(request, "opportunity", opportunity, is_favorite=opportunity._current_user_favorite)
@@ -4101,30 +4155,20 @@ def opportunity_detail(request, pk):
     # Customer for this opportunity
     customer = opportunity.customer or (lead.customer if lead and lead.customer_id else None)
 
-    # Tasks
-    opp_tasks = OpportunityTask.objects.filter(opportunity=opportunity).order_by(
-        "status", "due_date", "-created_at"
-    )
+    if read_panels:
+        request._crm_record_timeline = ("opportunities", str(opportunity.pk), panel("timeline"))
 
-    # Files
-    opp_files = OpportunityFile.objects.filter(opportunity=opportunity).order_by("-uploaded_at")
-    if can_view_internal_financials:
-        opportunity_documents = OpportunityDocument.objects.filter(
-            opportunity=opportunity,
-            doc_type__in=["costing_pdf", "costing_excel", "costing_other"],
-        ).order_by("-uploaded_at")
-    else:
-        opportunity_documents = OpportunityDocument.objects.none()
-    costing_header = CostingHeader.objects.filter(opportunity=opportunity).annotate(
-        opportunity_costing_count=models.Window(expression=Count("pk")),
-    ).order_by(
-        "-updated_at", "-id"
-    ).first()
-    quick_costings = list(
-        QuickCosting.objects.filter(opportunity=opportunity)
-        .select_related("created_by", "previous_revision", "superseded_by", "revision_root")
-        .order_by("-updated_at", "-id")
-    )
+    opp_tasks = panel("tasks") if read_panels else OpportunityTask.objects.filter(opportunity=opportunity).order_by("status", "due_date", "-created_at")
+    opp_files = panel("files") if read_panels else OpportunityFile.objects.filter(opportunity=opportunity).order_by("-uploaded_at")
+    opportunity_documents = (panel("documents") if read_panels else OpportunityDocument.objects.filter(opportunity=opportunity, doc_type__in=["costing_pdf", "costing_excel", "costing_other"]).order_by("-uploaded_at")) if internal else []
+    headers = panel("headers") if read_panels else list(CostingHeader.objects.filter(opportunity=opportunity).annotate(opportunity_costing_count=models.Window(expression=Count("pk"))).order_by("-updated_at", "-id")[:1])
+    costing_header = headers[0] if headers else None
+    if read_panels and costing_header:
+        workflow_costings = display_rows(opportunity._workflow_costing, CostingHeader)
+        if workflow_costings and workflow_costings[0].pk == costing_header.pk:
+            costing_header._workflow_invoice = workflow_costings[0]._workflow_invoice
+        costing_header._prefetched_objects_cache = {"line_items": display_rows(costing_header._display_lines, CostingLineItem)}
+    quick_costings = panel("quicks") if read_panels else list(QuickCosting.objects.filter(opportunity=opportunity).select_related("created_by", "previous_revision", "superseded_by", "revision_root").order_by("-updated_at", "-id"))
     quick_costing_rows = [
         _quick_costing_opportunity_row(quick_costing)
         for quick_costing in quick_costings
@@ -4148,28 +4192,28 @@ def opportunity_detail(request, pk):
             "value": _user_display_name(user),
             "label": _user_display_name(user),
         }
-        for user in _active_crm_user_options()
+        for user in (panel("assignees") if read_panels else _active_crm_user_options())
     ]
 
     # Comments and activity
     # The initial lookup already applies the same opportunity ownership scope
     # used by chatter. Retain module authorization without reading it again.
     comments = (
-        _chatter_for_opportunity(opportunity)
+        (panel("comments") if read_panels else _chatter_for_opportunity(opportunity))
         if can_access_operations_module(request.user, "opportunities")
         else LeadComment.objects.none()
     )
 
-    activities = LeadActivity.objects.filter(lead=lead).order_by("-created_at") if lead else LeadActivity.objects.none()
+    activities = (panel("activities") if read_panels else LeadActivity.objects.filter(lead=lead).order_by("-created_at")) if lead else []
 
     stage_choices = Opportunity.STAGE_CHOICES
 
-    agents = AIAgent.objects.all()
+    agents = panel("agents") if read_panels else AIAgent.objects.all()
     selected_agent = None
     ai_messages_qs = []
 
     # Shipments list and totals for this opportunity
-    shipments = (
+    shipments = panel("shipments") if read_panels else (
         opportunity.shipments.all()
         .select_related("order", "customer")
         .order_by("-ship_date", "-created_at")
@@ -4463,7 +4507,7 @@ def opportunity_detail(request, pk):
     # AI messages on GET
     if request.method != "POST":
         if agents and lead:
-            selected_agent = agents.first()
+            selected_agent = agents[0]
             conversation = (
                 AIConversation.objects.filter(
                     agent=selected_agent,
@@ -4477,7 +4521,7 @@ def opportunity_detail(request, pk):
                 ai_messages_qs = conversation.messages.order_by("created_at")
 
     # Production totals
-    prod_orders = list(ProductionOrder.objects.filter(opportunity=opportunity).order_by("-created_at", "-id"))
+    prod_orders = panel("production") if read_panels else list(ProductionOrder.objects.filter(opportunity=opportunity).order_by("-created_at", "-id"))
     prod_total_qty = sum(order.qty_total or 0 for order in prod_orders)
     prod_total_reject = sum(order.qty_reject or 0 for order in prod_orders)
     prod_total_actual_cost = (
@@ -4485,7 +4529,7 @@ def opportunity_detail(request, pk):
         if can_view_internal_financials else None
     )
 
-    costing_calc = compute_costing(costing_header.id) if costing_header and can_view_internal_financials else None
+    costing_calc = compute_costing(costing_header if read_panels else costing_header.id) if costing_header and can_view_internal_financials else None
     variance_placeholder = None
     variance_display = None
     if costing_calc:
@@ -4539,14 +4583,30 @@ def opportunity_detail(request, pk):
     order_value_bdt = opportunity.order_value
     currency_summary = _opportunity_currency_summary(opportunity)
     bdt_per_piece = currency_summary["bdt_per_piece"]
-    readiness_invoices = list(with_invoice_payment_summary_states(
+    readiness_invoices = panel("invoices") if read_panels else list(with_invoice_payment_summary_states(
         invoice_queryset_for_opportunity(opportunity).select_related("customer")
     ))
+    if read_panels:
+        for document in readiness_invoices:
+            for record in (document, document.quick_costing, document.costing_header, document.order):
+                if record is not None and record.opportunity_id == opportunity.pk:
+                    record.opportunity = opportunity
     outstanding_balance_summary = outstanding_balance_summary_for_opportunity(opportunity, invoices=readiness_invoices)
     fallback_source = max([item for item in (quick_costings[0] if quick_costings else None, costing_header) if item], key=lambda item: item.updated_at, default=None)
+    display_inputs = {}
+    if read_panels:
+        approvals = panel("approval")
+        candidate = approvals[0] if approvals else None
+        if candidate and candidate.actor_id == request.user.pk:
+            candidate.actor = request.user
+        display_inputs["display_approval"] = candidate
+        source_invoice = readiness_invoices[0] if readiness_invoices else None
+        latest = source_invoice._display_latest_revision if source_invoice and source_invoice.quick_costing_id else getattr(fallback_source, "_display_latest_revision", None)
+        source_id = source_invoice.quick_costing_id if source_invoice and source_invoice.quick_costing_id else getattr(fallback_source, "pk", None)
+        display_inputs["display_latest_revision"] = latest is None or latest == source_id
     production_readiness_context = production_readiness(
         opportunity, user=request.user, invoices=readiness_invoices,
-        production_orders=prod_orders, fallback_source=fallback_source,
+        production_orders=prod_orders, fallback_source=fallback_source, **display_inputs,
     )
     readiness_source = production_readiness_context.get("source")
     readiness_invoice = production_readiness_context.get("invoice")
@@ -4605,7 +4665,7 @@ def opportunity_detail(request, pk):
         )
     )
 
-    reference_images = list(reference_images_for_opportunity(opportunity))
+    reference_images = panel("images") if read_panels else list(reference_images_for_opportunity(opportunity))
     primary_reference_image = reference_images[0] if reference_images else None
     workflow_visibility = build_workflow_visibility_context(
         "opportunity",
@@ -4951,6 +5011,12 @@ def customers_list(request):
 
     customers = list(qs)
     customer_ids = [customer.pk for customer in customers]
+    from crm.services.platform_tools import display_rows_subquery, display_values
+    from crm.services.pipeline import pipeline_summary_query
+    from crm.services.local_sewing import local_sewing_summary_query
+    pipeline_query = pipeline_summary_query(_active_opportunity_list_queryset(_with_opportunity_production_flag(Opportunity.objects.all())), apply_open_definition=False)
+    local_query = local_sewing_summary_query(ProductionOrder.objects.filter(customer_id__in=customer_ids))
+
     customer_revenue_map = defaultdict(lambda: defaultdict(lambda: Decimal("0")))
     if customer_ids:
         revenue_rows = (
@@ -4965,11 +5031,23 @@ def customers_list(request):
             .values("revenue_customer_id", "currency")
             .annotate(amount=Sum("amount_original"))
         )
-        for row in revenue_rows:
-            code = (row.get("currency") or "CAD").upper()
-            amount = _ceo_decimal(row.get("amount"))
-            if amount:
-                customer_revenue_map[row["revenue_customer_id"]][code] += amount
+    else:
+        revenue_rows = AccountingEntry.objects.none().values("currency").annotate(revenue_customer_id=F("customer_id"), amount=Sum("amount_original"))
+    # Existing widgets share one bounded round trip; aggregation stays in SQL.
+    country_query = countries.order_by("country").values("country").distinct()
+    local_columns = tuple(local_query.query.annotations)
+    widgets = get_user_model().objects.filter(pk=request.user.pk).annotate(
+        revenues=display_rows_subquery(revenue_rows, values=("revenue_customer_id", "currency", "amount")),
+        country_options=display_rows_subquery(country_query, values=("country",)),
+        pipeline=display_rows_subquery(pipeline_query, values=("pipeline_currency", "amount", "count")),
+        local=display_rows_subquery(local_query, values=local_columns),
+    ).values("revenues", "country_options", "pipeline", "local").get()
+    for row in display_values(widgets["revenues"], revenue_rows):
+        code = (row.get("currency") or "CAD").upper()
+        amount = _ceo_decimal(row.get("amount"))
+        if amount:
+            customer_revenue_map[row["revenue_customer_id"]][code] += amount
+    countries = [row["country"] for row in display_values(widgets["country_options"], country_query)]
     summary_revenue_totals = defaultdict(lambda: {"amount": Decimal("0")})
 
     def _to_date(value):
@@ -5013,12 +5091,9 @@ def customers_list(request):
     else:
         customers.sort(key=lambda c: c.last_activity or date.min, reverse=True)
 
-    shared_pipeline = summarize_pipeline(
-        _active_opportunity_list_queryset(_with_opportunity_production_flag(Opportunity.objects.all())),
-        apply_open_definition=False,
-    )
-    local_customer_orders = ProductionOrder.objects.filter(customer_id__in=customer_ids)
-    local_sewing_summary = summarize_local_sewing_orders(local_customer_orders)
+    shared_pipeline = summarize_pipeline(rows=display_values(widgets["pipeline"], pipeline_query))
+    local_totals = display_values(widgets["local"], local_query)
+    local_sewing_summary = summarize_local_sewing_orders(totals=local_totals[0] if local_totals else {})
     summary = {
         "total": len(customers),
         "active": sum(1 for c in customers if c.is_active),

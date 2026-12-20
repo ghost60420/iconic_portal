@@ -1529,6 +1529,10 @@ def cost_sheet_create(request, opportunity_id=None):
 
 
 def quick_costing_detail(request, pk):
+    from crm.models import AccountingEntry, Invoice, InvoicePayment, Shipment
+    from django.db.models import Case, When
+    from crm.services.platform_tools import display_rows_subquery, display_rows
+    from crm.services.workflow_visibility import workflow_relationship_annotations, workflow_display_annotations, attach_workflow_display
     denied = _deny_without_internal_costing(request)
     if denied:
         return denied
@@ -1542,10 +1546,23 @@ def quick_costing_detail(request, pk):
     if opportunity_access is None:
         opportunity_access = bool(getattr(request.user.access, "can_opportunities", False))
     can_review_production = can_release_production(request.user) and opportunity_access
+    invoice_rows = Invoice.objects.filter(quick_costing_id=OuterRef("pk")).select_related("customer", "order").order_by("-created_at", "-id")[:1]
     quick_costing_qs = QuickCosting.objects.annotate(
+        _display_invoice=display_rows_subquery(invoice_rows),
         configured_factory_default_id=Subquery(factory_default_qs.values("pk")[:1]),
         configured_factory_default_amount=Subquery(factory_default_qs.values("daily_amount")[:1]),
         configured_factory_default_currency=Subquery(factory_default_qs.values("currency")[:1]),
+        recall_invoice=Exists(Invoice.objects.filter(quick_costing_id=OuterRef("pk"))),
+        recall_payment=Exists(InvoicePayment.objects.filter(invoice__quick_costing_id=OuterRef("pk"))),
+        recall_shipment=Case(
+            When(production_order__isnull=False, then=Exists(Shipment.objects.filter(order_id=OuterRef("production_order__pk")))),
+            default=Exists(Shipment.objects.filter(opportunity_id=OuterRef("opportunity_id"))),
+        ),
+        recall_accounting=Exists(QuickCosting.active_accounting_entries(AccountingEntry.objects.filter(
+            Q(production_order_id=OuterRef("production_order__pk")) | Q(opportunity_id=OuterRef("opportunity_id"))
+        ))),
+        **workflow_relationship_annotations("opportunity_id"),
+        **workflow_display_annotations("opportunity_id"),
     )
     if can_review_production:
         # Reuse the opportunity's existing row scope within the current query.
@@ -1557,13 +1574,14 @@ def quick_costing_detail(request, pk):
         )
     quick_costing = get_object_or_404(
         quick_costing_qs.select_related(
-            "created_by", "salesperson", "opportunity", "opportunity__lead", "opportunity__assigned_to", "approved_by",
+            "created_by", "salesperson", "opportunity", "opportunity__lead", "opportunity__lead__assigned_to", "opportunity__assigned_to", "approved_by",
             "rejected_by", "quoted_by", "production_order", "previous_revision", "superseded_by",
             "revision_root", "recall_requested_by", "recall_rejected_by", "recalled_by",
             "factory_timeline", "factory_timeline__source_default",
         ),
         pk=pk,
     )
+    attach_workflow_display(quick_costing, quick_costing.opportunity)
     factory_timeline = getattr(quick_costing, "factory_timeline", None)
     factory_default = factory_timeline.source_default if factory_timeline else None
     if not factory_default and quick_costing.configured_factory_default_id:
@@ -1593,7 +1611,8 @@ def quick_costing_detail(request, pk):
         )
     except FactoryTimelineError:
         daily_cost_in_costing_currency = None
-    invoice = quick_costing.invoices.select_related("customer", "order").order_by("-created_at", "-id").first()
+    invoice_rows = display_rows(quick_costing._display_invoice, Invoice)
+    invoice = invoice_rows[0] if invoice_rows else None
     quick_costing._workflow_invoice_resolved = True
     revision_history = list(
         quick_costing.revision_family_queryset()
@@ -1627,7 +1646,11 @@ def quick_costing_detail(request, pk):
         latest_approved_revision and latest_approved_revision.pk != quick_costing.pk
     )
     recall_blockers = (
-        quick_costing.recall_dependency_blockers()
+        quick_costing.recall_dependency_blockers(display_flags={
+            "invoice": quick_costing.recall_invoice, "payment": quick_costing.recall_payment,
+            "production": bool(getattr(quick_costing, "production_order", None)),
+            "shipment": quick_costing.recall_shipment, "accounting": quick_costing.recall_accounting,
+        })
         if quick_costing.status in {QuickCosting.STATUS_APPROVED, QuickCosting.STATUS_QUOTED}
         else []
     )
@@ -1645,6 +1668,7 @@ def quick_costing_detail(request, pk):
         opportunity=quick_costing.opportunity,
         quick_costing=quick_costing,
         invoice=invoice,
+        relationship_summary={key: getattr(quick_costing, key) for key in workflow_relationship_annotations()},
     )
     production_readiness_url = (
         reverse("opportunity_detail", args=[quick_costing.opportunity_id]) + "#opp-production-readiness"

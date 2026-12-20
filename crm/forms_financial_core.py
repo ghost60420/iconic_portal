@@ -364,8 +364,17 @@ class FinancialAdjustmentProposalForm(CoreModelForm):
             state=JournalEntry.STATE_POSTED, side__in=sides
         ).order_by("-journal_date", "-id")
         self.fields["evidence_documents"].queryset = (
-            exception.documents.order_by("created_at") if exception else FinancialDocument.objects.none()
+            FinancialDocument.objects.filter(content_type__app_label="crm", content_type__model="financialexceptionreview", object_id=exception.pk).order_by("created_at") if exception else FinancialDocument.objects.none()
         )
+        if not self.is_bound and exception is not None and "documents" in getattr(exception, "_prefetched_objects_cache", {}):
+            accounts = list(self.fields["debit_account"].queryset)
+            for name in ("debit_account", "credit_account"):
+                field = self.fields[name]
+                field.choices = [("", field.empty_label)] + [(account.pk, field.label_from_instance(account)) for account in accounts]
+            field = self.fields["evidence_documents"]
+            documents = sorted(exception._prefetched_objects_cache["documents"], key=lambda row: row.created_at)
+            field.choices = [(document.pk, field.label_from_instance(document)) for document in documents]
+
 
     def clean(self):
         cleaned = super().clean()
@@ -413,7 +422,12 @@ class BankOpeningBalanceProposalForm(forms.Form):
         self.fields["offset_account"].queryset = FinancialAccount.objects.filter(
             is_active=True, account_type__in=("EQUITY", "LIABILITY"), system_key__isnull=False,
         ).exclude(system_key="").order_by("code")
-        self.fields["evidence_documents"].queryset = exception.documents.all() if exception else FinancialDocument.objects.none()
+        self.fields["evidence_documents"].queryset = FinancialDocument.objects.filter(
+            content_type__app_label="crm", content_type__model="financialexceptionreview", object_id=exception.pk,
+        ) if exception else FinancialDocument.objects.none()
+        if not self.is_bound and exception is not None and "documents" in getattr(exception, "_prefetched_objects_cache", {}):
+            field = self.fields["evidence_documents"]
+            field.choices = [(document.pk, field.label_from_instance(document)) for document in exception._prefetched_objects_cache["documents"]]
         self.initial.setdefault("journal_date", BANK_TRACKING_START)
         for field in self.fields.values():
             field.widget.attrs.setdefault("class", "form-select" if isinstance(field.widget, forms.Select) else "form-control")

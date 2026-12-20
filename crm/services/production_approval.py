@@ -105,7 +105,10 @@ def _fingerprint(snapshot):
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def production_readiness(opportunity, *, source=None, invoice=None, user=None, invoices=None, production_orders=None, fallback_source=None):
+_DISPLAY_UNSET = object()
+
+
+def production_readiness(opportunity, *, source=None, invoice=None, user=None, invoices=None, production_orders=None, fallback_source=None, display_approval=_DISPLAY_UNSET, display_latest_revision=_DISPLAY_UNSET):
     # Optional records are request-local display inputs. Release validation calls
     # this without them and reloads locked records from the database.
     invoice_selected_here = invoice is None
@@ -137,7 +140,9 @@ def production_readiness(opportunity, *, source=None, invoice=None, user=None, i
         block("source", "The costing must belong to this opportunity.")
     elif getattr(source, "is_archived", False):
         block("source", "Archived costing cannot be released to production.")
-    elif is_quick and (source.superseded_by_id or not source.is_latest_revision):
+    elif is_quick and (source.superseded_by_id or not (
+        source.is_latest_revision if display_latest_revision is _DISPLAY_UNSET else display_latest_revision
+    )):
         block("source", "Use the latest Quick Costing revision and its invoice.")
     if not invoice:
         block("invoice", payment["message"])
@@ -174,7 +179,7 @@ def production_readiness(opportunity, *, source=None, invoice=None, user=None, i
             if production_orders is not None
             else ProductionOrder.objects.filter(opportunity=opportunity).order_by("pk").first()
         )
-        candidate = CRMAuditLog.objects.filter(
+        candidate = display_approval if display_approval is not _DISPLAY_UNSET else CRMAuditLog.objects.filter(
             module="opportunities", record_id=str(opportunity.pk),
             action_type=CRMAuditLog.ACTION_APPROVED, field_name=APPROVAL_FIELD,
         ).select_related("actor").first()
