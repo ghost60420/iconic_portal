@@ -127,6 +127,14 @@ class FullRequestBudgetTests(TestCase):
         self.check_route('invoice_view',8,(self.invoice.pk,))
         response=self.client.get(reverse('invoice_view',args=[self.invoice.pk]))
         self.assertEqual(response.context['lifecycle_profit'],expected)
+        # Preserve the lifecycle's explicit latest-ID tie break, independently
+        # from the invoice display helper's existing rate ordering.
+        ExchangeRate.objects.create(cad_to_bdt=Decimal('99.123456'))
+        ExchangeRate.objects.update(updated_at=timezone.now())
+        Invoice.objects.filter(pk=self.invoice.pk).update(currency='CAD')
+        expected=build_lifecycle_profit_breakdown(OrderLifecycle.objects.get(pk=life.pk))
+        response=self.client.get(reverse('invoice_view',args=[self.invoice.pk]))
+        self.assertEqual(response.context['lifecycle_profit'],expected)
         # A linked shipment also renders its existing order label without a lazy read.
         life.shipping_record=Shipment.objects.get(order=order);life.save(update_fields=['shipping_record'])
         self.check_route('invoice_view',8,(self.invoice.pk,))

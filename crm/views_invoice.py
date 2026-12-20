@@ -2613,7 +2613,8 @@ def invoice_view(request, pk):
         invoices = scope_by_financial_side(Invoice.objects.all(), request.user, "invoice_region")
     invoices = invoices.annotate(
         _display_order_shipments=display_rows_subquery(Shipment.objects.filter(order_id=OuterRef("order_id")).select_related("order", "opportunity", "customer").order_by("-ship_date", "-created_at", "-id")[:1]),
-        _display_rate=Subquery(ExchangeRate.objects.order_by("-updated_at").values("cad_to_bdt")[:1]),
+        _display_rate=display_rows_subquery(ExchangeRate.objects.order_by("-updated_at")[:1]),
+        _display_lifecycle_rate=display_rows_subquery(ExchangeRate.objects.order_by("-updated_at", "-id")[:1]),
         _display_revision_root=Coalesce("quick_costing__revision_root_id", "quick_costing_id"),
         _display_opp_id=Coalesce("opportunity_id", "quick_costing__opportunity_id", "costing_header__opportunity_id", "order__opportunity_id"),
         _display_payments=display_rows_subquery(payment_rows),
@@ -2654,6 +2655,11 @@ def invoice_view(request, pk):
         ),
         pk=pk,
     )
+    # Restore rates through model field converters, preserving Decimal precision
+    # and each existing helper's ordering (including lifecycle timestamp ties).
+    for rate_name in ("_display_rate", "_display_lifecycle_rate"):
+        rate_rows = display_rows(getattr(inv, rate_name), ExchangeRate)
+        setattr(inv, rate_name, rate_rows[0].cad_to_bdt if rate_rows else None)
     remember_permitted_record(request, "invoice", inv, is_favorite=inv._current_user_favorite)
     request._crm_record_timeline = ("invoices", str(inv.pk), display_rows(inv._display_timeline, CRMAuditLog))
     inv._display_payment_rows = display_rows(inv._display_payments, InvoicePayment)
@@ -2678,7 +2684,7 @@ def invoice_view(request, pk):
     if lifecycle:
         # Reuse the already loaded invoice graph for the read-only profit panel.
         lifecycle.invoice = inv
-        lifecycle._bdt_per_cad_rate = inv._display_rate or Decimal("0")
+        lifecycle._bdt_per_cad_rate = inv._display_lifecycle_rate or Decimal("0")
         prepare_workflow_lifecycle(lifecycle)
     user_can_manage_invoices = can_manage_invoices(request.user)
     can_view_invoice_costing = user_can_manage_invoices and can_manage_invoice_internal_costing(request.user)
@@ -3301,7 +3307,7 @@ def invoice_payment_add(request, pk):
             _payment_side=Case(When(_payment_region__in=("CA", "BD"), then=F("_payment_region")), When(_payment_currency="BDT", then=Value("BD")), default=Value("CA")),
             _payment_access_allowed=Exists(scope_invoices_for_user(Invoice.objects.filter(pk=OuterRef("pk")), request.user)),
             _display_pending=display_rows_subquery(pending_rows),
-            _display_fallback_rate=Subquery(ExchangeRate.objects.order_by("-updated_at").values("cad_to_bdt")[:1]),
+            _display_fallback_rate=display_rows_subquery(ExchangeRate.objects.order_by("-updated_at")[:1]),
         ).annotate(_display_periods=display_rows_subquery(periods))
     inv = get_object_or_404(invoices, pk=pk)
     allowed = inv._payment_access_allowed if request.method == "GET" else can_access_invoice(request.user, inv)
@@ -3318,6 +3324,8 @@ def invoice_payment_add(request, pk):
             "pending_payments": pending,
         })
     if request.method == "GET":
+        rate_rows = display_rows(inv._display_fallback_rate, ExchangeRate)
+        inv._display_fallback_rate = rate_rows[0].cad_to_bdt if rate_rows else None
         inv._display_payment_date = today
         period_rows = display_rows(inv._display_periods, FinancialPeriod)
         inv._display_payment_period = period_rows[0] if period_rows else None
