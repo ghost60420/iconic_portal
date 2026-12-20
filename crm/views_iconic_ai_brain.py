@@ -8,6 +8,7 @@ from django.views.decorators.http import require_GET
 from .ai.lead_brain import build_iconic_ai_brain
 from .ai.lead_brain_email_draft import build_iconic_ai_brain_email_draft
 from .models import Lead
+from .services.operations_permissions import scope_sales_lead_queue
 from .views import _chatter_for_lead
 
 
@@ -47,7 +48,7 @@ def _build_iconic_ai_brain_context(lead):
 
 @require_GET
 def iconic_ai_brain_refresh(request, pk):
-    lead = get_object_or_404(Lead, pk=pk)
+    lead = get_object_or_404(scope_sales_lead_queue(Lead.objects.all(), getattr(request, "user", None)), pk=pk)
 
     try:
         brain = _build_iconic_ai_brain_context(lead)
@@ -67,7 +68,7 @@ def iconic_ai_brain_refresh(request, pk):
 
 @require_GET
 def iconic_ai_brain_email_draft(request, pk):
-    lead = get_object_or_404(Lead, pk=pk)
+    lead = get_object_or_404(scope_sales_lead_queue(Lead.objects.all(), getattr(request, "user", None)), pk=pk)
     to_email = (getattr(lead, "email", "") or "").strip()
 
     if not to_email:

@@ -48,6 +48,19 @@ def acc_any(view_func):
     return login_required(require_any_access("can_accounting_ca", "can_accounting_bd")(view_func))
 
 
+def invoice_list_access(view_func):
+    """Keep accounting access; payment submitters get only their scoped selector."""
+    accounting_view = acc_any(view_func)
+
+    @wraps(view_func)
+    def wrapper(request, *args, **kwargs):
+        if not inv.can_manage_invoices(request.user) and inv.can_select_invoice_payment(request.user):
+            return view_func(request, *args, **kwargs)
+        return accounting_view(request, *args, **kwargs)
+
+    return login_required(wrapper)
+
+
 def production_read(view_func):
     return login_required(
         require_any_access(
@@ -441,7 +454,7 @@ urlpatterns = [
     # Invoices
     path("accounting/accounts-receivable/", acc_any(inv.accounts_receivable_dashboard), name="accounts_receivable_dashboard"),
     path("accounting/payment-audit/", acc_any(inv.payment_audit_log), name="payment_audit_log"),
-    path("invoices/", acc_any(inv.invoice_list), name="invoice_list"),
+    path("invoices/", invoice_list_access(inv.invoice_list), name="invoice_list"),
     path("invoices/ca/", acc_any(getattr(inv, "invoice_list_ca", inv.invoice_list)), name="invoice_list_ca"),
     path("invoices/bd/", acc_any(getattr(inv, "invoice_list_bd", inv.invoice_list)), name="invoice_list_bd"),
     path("invoice/settings/", acc_any(inv.invoice_settings), name="invoice_settings"),

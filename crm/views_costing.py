@@ -10,7 +10,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import Q, Subquery
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -77,6 +77,8 @@ from .services.operations_permissions import (
     can_release_production,
     has_operations_role,
     operations_role_names,
+    role_flag_decision,
+    scope_sales_opportunities,
 )
 from .services.production_orders import (
     QUICK_COSTING_PRODUCTION_SOURCE_STATUSES,
@@ -1536,12 +1538,25 @@ def quick_costing_detail(request, pk):
         side="BD",
         effective_from__lte=today,
     ).filter(Q(effective_to__isnull=True) | Q(effective_to__gte=today)).order_by("-effective_from", "-pk")
+    opportunity_access = role_flag_decision(request.user, "can_opportunities")
+    if opportunity_access is None:
+        opportunity_access = bool(getattr(request.user.access, "can_opportunities", False))
+    can_review_production = can_release_production(request.user) and opportunity_access
+    quick_costing_qs = QuickCosting.objects.annotate(
+        configured_factory_default_id=Subquery(factory_default_qs.values("pk")[:1]),
+        configured_factory_default_amount=Subquery(factory_default_qs.values("daily_amount")[:1]),
+        configured_factory_default_currency=Subquery(factory_default_qs.values("currency")[:1]),
+    )
+    if can_review_production:
+        # Reuse the opportunity's existing row scope within the current query.
+        # This link does not independently decide commercial/payment readiness.
+        quick_costing_qs = quick_costing_qs.annotate(
+            production_readiness_visible=Exists(scope_sales_opportunities(
+                Opportunity.objects.filter(pk=OuterRef("opportunity_id")), request.user,
+            )),
+        )
     quick_costing = get_object_or_404(
-        QuickCosting.objects.annotate(
-            configured_factory_default_id=Subquery(factory_default_qs.values("pk")[:1]),
-            configured_factory_default_amount=Subquery(factory_default_qs.values("daily_amount")[:1]),
-            configured_factory_default_currency=Subquery(factory_default_qs.values("currency")[:1]),
-        ).select_related(
+        quick_costing_qs.select_related(
             "created_by", "salesperson", "opportunity", "opportunity__lead", "opportunity__assigned_to", "approved_by",
             "rejected_by", "quoted_by", "production_order", "previous_revision", "superseded_by",
             "revision_root", "recall_requested_by", "recall_rejected_by", "recalled_by",
@@ -1631,29 +1646,10 @@ def quick_costing_detail(request, pk):
         quick_costing=quick_costing,
         invoice=invoice,
     )
-    invoice_is_paid = bool(invoice and getattr(invoice, "payment_status_key", "") == "paid")
-    can_move_local_sewing_to_production = (
-        not invoice
-        and quick_costing.is_bangladesh_local_sewing
-        and quick_costing.status in {QuickCosting.STATUS_APPROVED, QuickCosting.STATUS_QUOTED}
-        and not getattr(quick_costing, "production_order", None)
-        and quick_costing._is_latest_revision
-        and _can_approve(request.user)
-    )
-    can_move_full_package_to_production = (
-        invoice_is_paid
-        and quick_costing.effective_pricing_type == QuickCosting.PRICING_FULL_PACKAGE
-        and quick_costing.status in {
-            QuickCosting.STATUS_APPROVED,
-            QuickCosting.STATUS_QUOTED,
-            QuickCosting.STATUS_INVOICED,
-            QuickCosting.STATUS_PRODUCTION,
-        }
-        and quick_costing.approved_at
-        and not getattr(quick_costing, "production_order", None)
-        and quick_costing._is_latest_revision
-        and not getattr(quick_costing.opportunity, "is_archived", False)
-        and _can_approve(request.user)
+    production_readiness_url = (
+        reverse("opportunity_detail", args=[quick_costing.opportunity_id]) + "#opp-production-readiness"
+        if can_review_production and quick_costing.production_readiness_visible
+        else ""
     )
     reference_images = list(reference_images_for_opportunity(quick_costing.opportunity))
     context = {
@@ -1711,9 +1707,7 @@ def quick_costing_detail(request, pk):
             )
             and _can_submit_quick_costing(request.user)
         ),
-        "can_move_quick_to_production": (
-            can_move_local_sewing_to_production or can_move_full_package_to_production
-        ),
+        "production_readiness_url": production_readiness_url,
         "can_decide_quick_costing": (
             quick_costing._is_latest_revision
             and _can_decide_quick_costing(request.user, quick_costing)
@@ -2196,7 +2190,11 @@ def quick_costing_convert_to_production(request, pk):
     if denied:
         return denied
     quick_costing = get_object_or_404(
-        QuickCosting.objects.select_related("salesperson", "opportunity", "opportunity__assigned_to", "opportunity__lead"),
+        QuickCosting.objects.select_related(
+            "salesperson", "opportunity", "opportunity__assigned_to", "opportunity__lead",
+        ).filter(opportunity_id__in=scope_sales_opportunities(
+            Opportunity.objects.all(), request.user,
+        ).values("pk")),
         pk=pk,
     )
     if not can_release_production(request.user):

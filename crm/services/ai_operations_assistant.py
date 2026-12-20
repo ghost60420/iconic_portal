@@ -1,7 +1,8 @@
 from datetime import timedelta
 from decimal import Decimal
 
-from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum
+from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum, Window
+from django.db.models.functions import RowNumber
 from django.db.utils import OperationalError, ProgrammingError
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
@@ -16,6 +17,8 @@ from crm.models import (
     Shipment,
 )
 from crm.permissions import get_access
+from crm.services.costing_currency import currency_summary_rows, format_finance_money
+from crm.services.financial_permissions import scope_invoices_for_user
 from crm.services.production_operational_status import (
     OPERATIONAL_FINISHED_STATUSES,
     get_production_operational_status,
@@ -34,8 +37,17 @@ def _decimal(value):
 
 
 def _money(value, currency="CAD"):
-    amount = _decimal(value)
-    return f"{currency} {amount:,.2f}"
+    rendered = format_finance_money(value, currency)
+    return f"BDT {rendered}" if currency == "BDT" else rendered
+
+
+def _native_summary(rows, key):
+    totals = {row["currency"]: {"amount": row[key] or Decimal("0")} for row in rows}
+    return " · ".join(_money(row["amount"], row["currency"]) for row in currency_summary_rows(totals)) or "No invoiced amount"
+
+
+def _invoice_source(invoice_qs):
+    return invoice_qs if invoice_qs is not None else Invoice.objects.exclude(status="cancelled")
 
 
 def _safe_reverse(name, *args):
@@ -121,7 +133,7 @@ def _access_flags(user):
     return flags
 
 
-def _invoice_metrics(flags, today):
+def _invoice_metrics(flags, today, *, invoice_qs=None):
     if not flags["can_view_financials"]:
         return {
             "revenue_label": "Restricted",
@@ -131,10 +143,17 @@ def _invoice_metrics(flags, today):
         }
     month_start = today.replace(day=1)
     try:
-        invoice_qs = Invoice.objects.exclude(status="cancelled")
-        month_revenue = _decimal(invoice_qs.filter(issue_date__gte=month_start).aggregate(total=Sum("total_amount")).get("total"))
+        invoice_qs = _invoice_source(invoice_qs)
+        open_filter = Q(total_amount__gt=F("paid_amount")) & ~Q(status="paid")
+        totals = list(invoice_qs.order_by().values("currency").annotate(
+            invoiced=Sum("total_amount", filter=Q(issue_date__gte=month_start)),
+            outstanding=Sum(
+                ExpressionWrapper(F("total_amount") - F("paid_amount"), output_field=DecimalField(max_digits=14, decimal_places=2)),
+                filter=open_filter,
+            ),
+            overdue_count=Count("pk", filter=open_filter & Q(due_date__lt=today)),
+        ))
         open_qs = invoice_qs.filter(total_amount__gt=F("paid_amount")).exclude(status="paid")
-        outstanding = _decimal(open_qs.aggregate(total=Sum(ExpressionWrapper(F("total_amount") - F("paid_amount"), output_field=DecimalField(max_digits=14, decimal_places=2)))).get("total"))
         overdue_qs = open_qs.filter(due_date__lt=today).select_related("customer").order_by("due_date", "-total_amount")
         rows = [
             {
@@ -147,9 +166,9 @@ def _invoice_metrics(flags, today):
             for invoice in overdue_qs[:8]
         ]
         return {
-            "revenue_label": _money(month_revenue),
-            "outstanding_label": _money(outstanding),
-            "overdue_count": overdue_qs.count(),
+            "revenue_label": _native_summary(totals, "invoiced"),
+            "outstanding_label": _native_summary(totals, "outstanding"),
+            "overdue_count": sum(row["overdue_count"] for row in totals),
             "overdue_rows": rows,
         }
     except (OperationalError, ProgrammingError):
@@ -292,7 +311,7 @@ def _automation_alerts(flags, limit=8):
         return []
 
 
-def _profit_rows(flags, limit=5):
+def _profit_rows(flags, limit=5, *, invoice_qs=None):
     if not flags["can_view_profit"]:
         return []
     try:
@@ -301,16 +320,21 @@ def _profit_rows(flags, limit=5):
             output_field=DecimalField(max_digits=14, decimal_places=2),
         )
         rows = (
-            Invoice.objects.exclude(status="cancelled")
-            .values("customer__account_brand", "customer__contact_name")
+            _invoice_source(invoice_qs)
+            .values("currency", "customer_id", "customer__account_brand", "customer__contact_name")
             .annotate(profit=Sum(profit_expr), revenue=Sum("total_amount"), invoice_count=Count("id"))
-            .order_by("-profit")[:limit]
+            .annotate(currency_rank=Window(
+                expression=RowNumber(), partition_by=[F("currency")],
+                order_by=[F("profit").desc(), F("customer_id").asc()],
+            ))
+            .filter(currency_rank__lte=limit)
+            .order_by("currency", "-profit")
         )
         return [
             {
                 "label": row.get("customer__account_brand") or row.get("customer__contact_name") or "No customer",
-                "metric": _money(row.get("profit")),
-                "detail": f"{row.get('invoice_count') or 0} invoice(s), revenue {_money(row.get('revenue'))}",
+                "metric": _money(row.get("profit"), row["currency"]),
+                "detail": f"{row.get('invoice_count') or 0} invoice(s), invoiced {_money(row.get('revenue'), row['currency'])}; ranked within {row['currency']}.",
                 "url": "",
                 "tone": "good",
             }
@@ -320,7 +344,7 @@ def _profit_rows(flags, limit=5):
         return []
 
 
-def _most_profitable_invoice(flags):
+def _most_profitable_invoice(flags, *, invoice_qs=None):
     if not flags["can_view_profit"]:
         return None
     try:
@@ -328,45 +352,53 @@ def _most_profitable_invoice(flags):
             F("total_amount") - F("sewing_charge") - F("other_internal_cost"),
             output_field=DecimalField(max_digits=14, decimal_places=2),
         )
-        invoice = (
-            Invoice.objects.exclude(status="cancelled")
+        invoices = list(
+            _invoice_source(invoice_qs)
             .select_related("customer")
             .annotate(ai_profit=profit_expr)
-            .order_by("-ai_profit", "-total_amount")
-            .first()
+            .annotate(currency_rank=Window(
+                expression=RowNumber(), partition_by=[F("currency")],
+                order_by=[F("ai_profit").desc(), F("total_amount").desc(), F("pk").asc()],
+            ))
+            .filter(currency_rank=1)
+            .order_by("currency")
         )
-        if not invoice:
+        if not invoices:
             return None
         return {
-            "label": invoice.invoice_number,
-            "metric": _money(getattr(invoice, "ai_profit", 0), invoice.currency or "CAD"),
-            "detail": _customer_label(invoice.customer),
-            "url": _safe_reverse("invoice_view", invoice.pk),
+            "label": " · ".join(f"{invoice.currency}: {invoice.invoice_number}" for invoice in invoices),
+            "metric": _native_summary([{"currency": invoice.currency, "profit": invoice.ai_profit} for invoice in invoices], "profit"),
+            "detail": "Highest estimated invoice profit within each currency; currencies are not compared.",
+            "url": _safe_reverse("invoice_view", invoices[0].pk) if len(invoices) == 1 else "",
             "tone": "good",
         }
     except (OperationalError, ProgrammingError):
         return None
 
 
-def _top_customer_this_month(flags, today):
+def _top_customer_this_month(flags, today, *, invoice_qs=None):
     if not flags["can_view_financials"]:
         return None
     try:
         month_start = today.replace(day=1)
-        row = (
-            Invoice.objects.exclude(status="cancelled")
+        rows = list(
+            _invoice_source(invoice_qs)
             .filter(issue_date__gte=month_start)
-            .values("customer__account_brand", "customer__contact_name")
+            .values("currency", "customer_id", "customer__account_brand", "customer__contact_name")
             .annotate(revenue=Sum("total_amount"), invoice_count=Count("id"))
-            .order_by("-revenue")
-            .first()
+            .annotate(currency_rank=Window(
+                expression=RowNumber(), partition_by=[F("currency")],
+                order_by=[F("revenue").desc(), F("customer_id").asc()],
+            ))
+            .filter(currency_rank=1)
+            .order_by("currency")
         )
-        if not row:
+        if not rows:
             return None
         return {
-            "label": row.get("customer__account_brand") or row.get("customer__contact_name") or "No customer",
-            "metric": _money(row.get("revenue")),
-            "detail": f"{row.get('invoice_count') or 0} invoice(s) this month",
+            "label": " · ".join(f"{row['currency']}: {row.get('customer__account_brand') or row.get('customer__contact_name') or 'No customer'}" for row in rows),
+            "metric": _native_summary(rows, "revenue"),
+            "detail": "Highest invoiced amount within each currency this month; no currency conversion.",
             "url": "",
             "tone": "blue",
         }
@@ -374,7 +406,7 @@ def _top_customer_this_month(flags, today):
         return None
 
 
-def _recommendations(flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics, limit=12):
+def _recommendations(flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics, limit=12, *, invoice_qs=None):
     recommendations = []
 
     for row in invoice_metrics.get("overdue_rows", [])[:4]:
@@ -391,7 +423,7 @@ def _recommendations(flags, invoice_metrics, quotation_rows, production_metrics,
     if flags["can_view_profit"]:
         try:
             low_margin = (
-                Invoice.objects.exclude(status="cancelled")
+                _invoice_source(invoice_qs)
                 .filter(total_amount__gt=0)
                 .select_related("customer")
                 .annotate(
@@ -446,7 +478,7 @@ def _risk_score(invoice_metrics, production_metrics, shipment_metrics, inventory
     return min(100, raw)
 
 
-def _question_answer(question, flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics):
+def _question_answer(question, flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics, *, invoice_qs=None):
     question_clean = (question or "").strip()
     normalized = question_clean.lower()
     if not question_clean:
@@ -467,11 +499,11 @@ def _question_answer(question, flags, invoice_metrics, quotation_rows, productio
                 "rows": [],
                 "restricted": True,
             }
-        rows = _profit_rows(flags)
+        rows = _profit_rows(flags, invoice_qs=invoice_qs)
         return {
             "question": question_clean,
-            "title": "Most profitable customers",
-            "answer": "Ranked by invoice total minus sewing and other internal costs.",
+            "title": "Most profitable customers by currency",
+            "answer": "Estimated invoice profit is ranked within each native currency. CAD, USD and BDT are not combined or converted.",
             "rows": rows,
             "restricted": False,
         }
@@ -533,17 +565,18 @@ def _question_answer(question, flags, invoice_metrics, quotation_rows, productio
 def build_ai_operations_context(user, question=""):
     today = timezone.localdate()
     flags = _access_flags(user)
-    invoice_metrics = _invoice_metrics(flags, today)
+    invoice_qs = scope_invoices_for_user(Invoice.objects.exclude(status="cancelled"), user)
+    invoice_metrics = _invoice_metrics(flags, today, invoice_qs=invoice_qs)
     quotation_rows = _quotation_rows(flags, today)
     production_metrics = _production_metrics(flags, today)
     shipment_metrics = _shipment_metrics(flags, today)
     inventory_metrics = _inventory_metrics(flags)
     automation_alerts = _automation_alerts(flags)
-    recommendations = _recommendations(flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics)
+    recommendations = _recommendations(flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics, invoice_qs=invoice_qs)
     risk_score = _risk_score(invoice_metrics, production_metrics, shipment_metrics, inventory_metrics, quotation_rows)
 
     daily_summary = [
-        {"label": "Revenue", "value": invoice_metrics["revenue_label"], "note": "Invoiced this month.", "tone": "blue"},
+        {"label": "Invoiced this month", "value": invoice_metrics["revenue_label"], "note": "Separate native currencies; not recognized Core revenue.", "tone": "blue"},
         {"label": "Outstanding Invoices", "value": invoice_metrics["outstanding_label"], "note": f"{invoice_metrics['overdue_count']} overdue.", "tone": _tone_for_count(invoice_metrics["overdue_count"], 1, 3)},
         {"label": "Delayed Production", "value": production_metrics["delayed_count"] if flags["can_view_production"] else "Restricted", "note": "Orders past deadline.", "tone": _tone_for_count(production_metrics["delayed_count"], 1, 3)},
         {"label": "Shipment Issues", "value": shipment_metrics["issue_count"] if flags["can_view_shipping"] else "Restricted", "note": "Missing tracking or delayed.", "tone": _tone_for_count(shipment_metrics["issue_count"], 1, 3)},
@@ -564,12 +597,12 @@ def build_ai_operations_context(user, question=""):
         risk_cards.append({"title": "Quotation follow-up", **row})
 
     insights = []
-    top_customer = _top_customer_this_month(flags, today)
+    top_customer = _top_customer_this_month(flags, today, invoice_qs=invoice_qs)
     if top_customer:
-        insights.append({"title": "Top customer this month", **top_customer})
-    profitable_invoice = _most_profitable_invoice(flags)
+        insights.append({"title": "Top customers by currency this month", **top_customer})
+    profitable_invoice = _most_profitable_invoice(flags, invoice_qs=invoice_qs)
     if profitable_invoice:
-        insights.append({"title": "Most profitable order", **profitable_invoice})
+        insights.append({"title": "Highest estimated invoice profit by currency", **profitable_invoice})
     if risk_cards:
         highest = risk_cards[0]
         insights.append({"title": "Highest risk order", "label": highest["label"], "metric": highest["metric"], "detail": highest["detail"], "url": highest["url"], "tone": highest["tone"]})
@@ -579,7 +612,7 @@ def build_ai_operations_context(user, question=""):
     if production_metrics.get("qc_delayed_count"):
         insights.append({"title": "Production bottleneck", "label": "QC delayed", "metric": production_metrics["qc_delayed_count"], "detail": "QC stages past planned end.", "url": "", "tone": "warn"})
 
-    question_answer = _question_answer(question, flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics)
+    question_answer = _question_answer(question, flags, invoice_metrics, quotation_rows, production_metrics, shipment_metrics, inventory_metrics, invoice_qs=invoice_qs)
 
     return {
         "today": today,

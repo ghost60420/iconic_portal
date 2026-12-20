@@ -491,9 +491,11 @@ def finance_operation_create(request, workflow_slug):
             if not str(invoice_id).isdigit():
                 raise Http404("Invoice not found.")
             invoices = scope_invoices_for_user(Invoice.objects.all(), request.user)
-            if locked_side:
-                invoices = invoices.filter(invoice_region=locked_side)
             invoice = get_object_or_404(invoices, pk=invoice_id)
+            if locked_side:
+                from crm.views_invoice import _invoice_region
+                if _invoice_region(invoice) != locked_side:
+                    raise Http404("Invoice not found.")
             messages.info(request, "Record this payment on the invoice. It will await Finance verification.")
             return redirect("invoice_payment_add", pk=invoice.pk)
         messages.info(request, "Choose the customer invoice, then select Record payment.")

@@ -84,7 +84,7 @@ from .services.payment_reconciliation import (
     invoice_payment_side,
     is_accounting_period_closed,
 )
-from .services.financial_permissions import accessible_financial_sides, can_view_financial_core, scope_by_financial_side, scope_invoices_for_user
+from .services.financial_permissions import accessible_financial_sides, can_view_financial_core, scope_by_financial_side, scope_invoices_for_user, can_submit_finance_operation
 
 
 DEFAULT_INVOICE_TERMS = """For bulk orders, 50% advance confirms the order and 50% is due before shipment.
@@ -159,6 +159,10 @@ INVOICE_LAYOUT_TITLES = {
 
 def superuser_only(user):
     return can_manage_invoices(user)
+
+
+def can_select_invoice_payment(user):
+    return can_submit_finance_operation(user, "CUSTOMER_PAYMENT")
 
 
 def can_create_invoice_from_approved_quotation(user):
@@ -1044,7 +1048,7 @@ def _quotation_invoice_region(costing):
     return "CA"
 
 
-def _can_access_invoice_source(user, source, region):
+def _can_access_invoice_source(user, source, region, *, opportunity=None):
     """Apply existing Finance country and Sales ownership rules to invoice sources."""
     if not can_create_invoice_from_approved_quotation(user):
         return False
@@ -1053,6 +1057,8 @@ def _can_access_invoice_source(user, source, region):
     if getattr(source, "salesperson_id", None) == user.pk:
         return True
     opportunity_id = getattr(source, "opportunity_id", None)
+    if opportunity_id and opportunity is not None and opportunity.pk == opportunity_id and hasattr(opportunity, "_invoice_source_owned"):
+        return opportunity._invoice_source_owned
     return bool(opportunity_id and Opportunity.objects.filter(pk=opportunity_id).filter(
         Q(assigned_to=user) | employee_lead_ownership_q(user, "lead__")
     ).exists())
@@ -1906,8 +1912,9 @@ def accounts_receivable_dashboard(request):
 
 
 @login_required
-@user_passes_test(superuser_only)
+@user_passes_test(lambda user: superuser_only(user) or can_select_invoice_payment(user))
 def invoice_list(request):
+    payment_selection = not can_manage_invoices(request.user)
     q = (request.GET.get("q") or "").strip()
     status = (request.GET.get("status") or "").strip()
     currency = (request.GET.get("currency") or "").strip()
@@ -1927,6 +1934,8 @@ def invoice_list(request):
     date_to = parse_date((request.GET.get("date_to") or "").strip())
 
     invoices = _invoice_archive_scope(Invoice.objects.select_related("order", "customer"), archive_filter)
+    if payment_selection:
+        invoices = scope_invoices_for_user(invoices, request.user)
     if side == "CA":
         invoices = invoices.filter(Q(invoice_region="CA") | Q(invoice_region="", currency__in=("CAD", "USD")))
     elif side == "BD":
@@ -1963,6 +1972,29 @@ def invoice_list(request):
         invoices = invoices.exclude(status="paid")
 
     invoices = invoices.order_by(f"-{INVOICE_REPORTING_DATE_ALIAS}", "-created_at")
+    if payment_selection:
+        # Reuse the existing table, without global totals or customer selectors.
+        # Fetch one look-ahead row instead of an unbounded list or COUNT query.
+        try:
+            page_number = min(1000000, max(1, int(request.GET.get("page", "1"))))
+        except (TypeError, ValueError):
+            page_number = 1
+        offset = (page_number - 1) * 50
+        rows = list(invoices[offset:offset + 51])
+        page_query = request.GET.copy()
+        page_query.pop("page", None)
+        return render(request, "crm/invoice/invoice_list.html", {
+            "invoices": rows[:50], "invoice_payment_selection": True,
+            "can_add_invoice": False, "can_record_invoice_payment": True,
+            "q": q, "status": status, "currency": currency, "customer": customer_id,
+            "paid": paid_filter, "historical_filter": historical_filter,
+            "archive_filter": archive_filter, "side": side,
+            "date_from": date_from, "date_to": date_to,
+            "currency_options": [choice[0] for choice in Invoice._meta.get_field("currency").choices],
+            "payment_previous_page": page_number - 1 if page_number > 1 else None,
+            "payment_next_page": page_number + 1 if len(rows) > 50 else None,
+            "payment_page_query": page_query.urlencode(),
+        })
     invoice_rows = list(invoices)
     total_amount = sum((_d(inv.total_amount) for inv in invoice_rows), Decimal("0"))
     received_amount = sum((_d(inv.paid_amount) for inv in invoice_rows), Decimal("0"))
@@ -2029,6 +2061,8 @@ def invoice_list(request):
         "crm/invoice/invoice_list.html",
         {
             "invoices": invoice_rows,
+            "can_add_invoice": True,
+            "can_record_invoice_payment": can_select_invoice_payment(request.user),
             "q": q,
             "status": status,
             "currency": currency,
@@ -2107,6 +2141,8 @@ def _invoice_list_by_currency(request, currency_code: str):
             "q": q,
             "status": status,
             "currency": currency_code,
+            "can_add_invoice": True,
+            "can_record_invoice_payment": can_select_invoice_payment(request.user),
             "historical_filter": historical_filter,
             "total_amount": total_amount,
             "received_amount": received_amount,
@@ -3322,7 +3358,13 @@ def invoice_approve(request, pk):
     Explicit send endpoint. Kept under the existing URL name for compatibility.
     """
     inv = get_object_or_404(Invoice, pk=pk)
-    inv, approved = approve_invoice_write(inv, actor=request.user)
+    try:
+        inv, approved = approve_invoice_write(inv, actor=request.user)
+    except (ValueError, ValidationError) as exc:
+        # The existing atomic service rolls back failed issuance. Keep financial
+        # period/account/rate validation intact and show its actionable message.
+        messages.error(request, f"Invoice was not issued: {exc} Ask Finance or the CEO to review the financial configuration.")
+        return redirect("invoice_view", pk=inv.pk)
     if not approved:
         messages.info(request, "Only draft invoices can be sent.")
         return redirect("invoice_view", pk=inv.pk)

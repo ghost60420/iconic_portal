@@ -3900,7 +3900,7 @@ def lead_detail(request, pk):
         logger.exception("lead_detail hard-fail for lead %s", pk)
         try:
             lead = (
-                Lead.objects.only(
+                scope_sales_lead_queue(Lead.objects.only(
                     "pk",
                     "lead_id",
                     "account_brand",
@@ -3910,7 +3910,7 @@ def lead_detail(request, pk):
                     "lead_status",
                     "priority",
                     "country",
-                )
+                ), request.user)
                 .filter(pk=pk)
                 .first()
             )
@@ -4081,6 +4081,9 @@ def opportunity_detail(request, pk):
                     content_type__app_label=Opportunity._meta.app_label,
                     content_type__model=Opportunity._meta.model_name,
                     object_id=OuterRef("pk"),
+                )),
+                _invoice_source_owned=Exists(Opportunity.objects.filter(pk=OuterRef("pk")).filter(
+                    Q(assigned_to=request.user) | employee_lead_ownership_q(request.user, "lead__")
                 )),
             ),
             request.user,
@@ -4560,6 +4563,38 @@ def opportunity_detail(request, pk):
         and can_submit_finance_operation(request.user, "CUSTOMER_PAYMENT")
         and can_access_invoice(request.user, readiness_invoice)
     )
+    from .views_invoice import (
+        _can_access_invoice_source, _quotation_invoice_region,
+        can_create_invoice_from_approved_quotation, can_manage_invoices,
+        can_view_invoice_from_approved_quotation,
+    )
+    invoice_action_url = ""
+    invoice_action_label = ""
+    invoice_manager = can_manage_invoices(request.user)
+    if readiness_invoice and (
+        can_record_production_payment
+        or invoice_manager and readiness_invoice.invoice_region in accessible_financial_sides(request.user)
+        or can_view_invoice_from_approved_quotation(request.user, readiness_invoice)
+        and can_access_invoice(request.user, readiness_invoice)
+    ):
+        invoice_action_url = reverse("invoice_view", args=[readiness_invoice.pk])
+        invoice_action_label = "Open invoice"
+    elif not readiness_invoices and can_create_invoice_from_approved_quotation(request.user):
+        if invoice_manager and not readiness_source:
+            invoice_action_url = f"{reverse('invoice_add')}?opportunity_id={opportunity.pk}"
+        elif (
+            readiness_source
+            and production_readiness_context.get("costing_approved")
+            and production_readiness_context.get("quotation_approved")
+            and _can_access_invoice_source(
+                request.user, readiness_source, _quotation_invoice_region(readiness_source),
+                opportunity=opportunity,
+            )
+        ):
+            source_key = "quick_quotation_id" if isinstance(readiness_source, QuickCosting) else "quotation_id"
+            invoice_action_url = f"{reverse('invoice_add')}?{source_key}={readiness_source.pk}"
+        if invoice_action_url:
+            invoice_action_label = "Create invoice"
     production_readiness_can_create_quotation = bool(
         readiness_source
         and production_readiness_context.get("costing_approved")
@@ -4656,6 +4691,8 @@ def opportunity_detail(request, pk):
         "outstanding_balance_summary": outstanding_balance_summary,
         "production_readiness": production_readiness_context,
         "can_record_production_payment": can_record_production_payment,
+        "invoice_action_url": invoice_action_url,
+        "invoice_action_label": invoice_action_label,
         "can_approve_production_costing": can_approve_production_costing,
         "can_review_production_payment": can_review_production_payment,
         "production_readiness_can_create_quotation": production_readiness_can_create_quotation,
@@ -10600,7 +10637,7 @@ def _has_broken_production_state(opportunity, production_orders=None):
 
 def production_from_opportunity(request, pk):
     """Explicit operational release; only missing requirements need a CEO exception."""
-    opportunity = get_object_or_404(Opportunity, pk=pk)
+    opportunity = get_object_or_404(scope_sales_opportunities(Opportunity.objects.all(), request.user), pk=pk)
     if request.method != "POST":
         return redirect(reverse("opportunity_detail", args=[pk]) + "#opp-production-readiness")
     action = request.POST.get("action", "release")

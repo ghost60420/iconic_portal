@@ -1006,11 +1006,8 @@
       {% endif %}
       {% if production_order %}
         <a class="quick-btn quick-btn-primary" href="{% url 'production_detail' production_order.pk %}">Open Production Order</a>
-      {% elif can_move_quick_to_production %}
-        <form method="post" action="{% url 'quick_costing_convert_to_production' quick_costing.pk %}" class="quick-inline-form">
-          {% csrf_token %}
-          <button type="submit" class="quick-btn quick-btn-primary" style="cursor:pointer;">Move to Production</button>
-        </form>
+      {% elif production_readiness_url %}
+        <a class="quick-btn quick-btn-primary" href="{{ production_readiness_url }}">Review production readiness</a>
       {% endif %}
       {% if quick_costing.opportunity %}
         <a class="quick-btn" href="{% url 'opportunity_detail' quick_costing.opportunity.pk %}">Open Opportunity</a>

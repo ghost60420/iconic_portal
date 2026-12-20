@@ -234,17 +234,17 @@
       <div>
         <h2 class="title">Invoices</h2>
         <div class="sub">
-          Received payments, balances, Bangladesh production receipts, and invoice status in one place.
+          {% if invoice_payment_selection %}Choose one of your invoices, then record its payment for Finance verification.{% else %}Received payments, balances, Bangladesh production receipts, and invoice status in one place.{% endif %}
         </div>
       </div>
 
       <div class="topbar">
         <button type="button" class="pill" onclick="window.print()">Print</button>
-        <a href="{% url 'invoice_add' %}{% if side %}?side={{ side }}{% endif %}" class="pill gold">Add invoice</a>
+        {% if can_add_invoice %}<a href="{% url 'invoice_add' %}{% if side %}?side={{ side }}{% endif %}" class="pill gold">Add invoice</a>{% endif %}
       </div>
     </div>
 
-    <div class="summary-grid">
+    {% if not invoice_payment_selection %}<div class="summary-grid">
       <div class="summary-card">
         <span>Total invoice amount</span>
         <strong>{% if currency %}{{ total_amount|default_if_none:0|finance_money:currency }}{% else %}By currency{% endif %}</strong>
@@ -284,7 +284,7 @@
         <strong>{{ bd_received_total|default_if_none:0|finance_money:"BDT" }}</strong>
         <small>BD unpaid balance: {{ bd_unpaid_balance|default_if_none:0|finance_money:"BDT" }}</small>
       </div>
-    </div>
+    </div>{% endif %}
 
     <div class="cardx">
 
@@ -305,14 +305,14 @@
             <option value="{{ option }}" {% if currency == option %}selected{% endif %}>{{ option }}</option>
           {% endfor %}
         </select>
-        <select class="ctrl sm" name="customer">
+        {% if not invoice_payment_selection %}<select class="ctrl sm" name="customer">
           <option value="">All clients</option>
           {% for option in customers %}
             <option value="{{ option.pk }}" {% if customer == option.pk|stringformat:"s" %}selected{% endif %}>
               {% firstof option.account_brand option.contact_name option.email "Client" %}
             </option>
           {% endfor %}
-        </select>
+        </select>{% endif %}
         <select class="ctrl sm" name="paid">
           <option value="">Paid + unpaid</option>
           <option value="paid" {% if paid == "paid" %}selected{% endif %}>Paid only</option>
@@ -391,8 +391,8 @@
 
                 <td class="right" onclick="event.stopPropagation();">
                   <a class="link" href="{% url 'invoice_view' inv.pk %}">View</a>
-                  <span class="muted"> / </span>
-                  <a class="link" href="{% url 'invoice_payment_add' inv.pk %}">Payment</a>
+                  {% if can_record_invoice_payment and not inv.is_archived and inv.status != 'cancelled' %}<span class="muted"> / </span>
+                  <a class="link" href="{% url 'invoice_payment_add' inv.pk %}">Payment</a>{% endif %}
                   {% if can_archive_invoices and not inv.is_archived %}
                     <span class="muted"> / </span>
                     {% if inv.paid_amount %}<span class="muted" title="This invoice has payments recorded. Archive is not allowed unless payment is reversed first.">Archive blocked</span>{% else %}<form method="post" action="{% url 'invoice_archive' inv.pk %}" style="display:inline;" onsubmit="return confirm('Archive this unpaid invoice? It will be removed from active invoice lists and reports.');">{% csrf_token %}<button class="link" type="submit" style="border:0;background:none;padding:0;">Archive</button></form>{% endif %}
@@ -414,6 +414,12 @@
 
     </div>
 
+    {% if invoice_payment_selection %}
+      <nav aria-label="Invoice pages" style="display:flex;gap:16px;flex-wrap:wrap;margin-top:12px;">
+        {% if payment_previous_page %}<a class="pill" href="?{{ payment_page_query }}&amp;page={{ payment_previous_page }}">Previous</a>{% endif %}
+        {% if payment_next_page %}<a class="pill" href="?{{ payment_page_query }}&amp;page={{ payment_next_page }}">Next</a>{% endif %}
+      </nav>
+    {% endif %}
     {% if production_received_rows %}
       <div class="cardx" style="margin-top:14px;">
         <div class="filters" style="border-bottom:1px solid rgba(148,163,184,0.18);">
