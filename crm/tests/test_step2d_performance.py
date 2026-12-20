@@ -88,12 +88,48 @@ class FullRequestBudgetTests(TestCase):
                 self.assertLessEqual(after[1],before[route][1],route)
 
     def test_advanced_costing_and_lifecycle_use_same_detail_budgets(self):
-        CostingHeader.objects.create(opportunity=self.opportunity,customer=self.customer,style_name='Advanced')
-        OrderLifecycle.objects.create(customer=self.customer,lead=self.lead,opportunity=self.opportunity,invoice=self.invoice,status='invoice')
+        header=CostingHeader.objects.create(opportunity=self.opportunity,customer=self.customer,style_name='Advanced')
+        Invoice.objects.filter(pk=self.invoice.pk).update(quick_costing=None,costing_header=header)
+        OrderLifecycle.objects.create(customer=self.customer,lead=self.lead,opportunity=self.opportunity,invoice=self.invoice,costing=header,status='invoice')
         self.client.force_login(self.user)
         self.check_route('opportunity_detail',8,(self.opportunity.pk,))
         self.check_route('invoice_view',8,(self.invoice.pk,))
         self.check_route('quick_costing_detail',8,(self.quick.pk,))
+        from crm.services.production_approval import _approval_snapshot
+        from crm.services.order_lifecycle import build_lifecycle_profit_breakdown
+        response=self.client.get(reverse('opportunity_detail',args=[self.opportunity.pk]))
+        header.refresh_from_db()
+        invoice=Invoice.objects.get(pk=self.invoice.pk)
+        expected=_approval_snapshot(self.opportunity,header,invoice,invoice.invoice_type=='sample')
+        self.assertEqual(response.context['production_readiness']['snapshot'],expected)
+        expected_profit=build_lifecycle_profit_breakdown(OrderLifecycle.objects.get(invoice=self.invoice))
+        response=self.client.get(reverse('invoice_view',args=[self.invoice.pk]))
+        self.assertEqual(response.context['lifecycle_profit'],expected_profit)
+
+    def test_empty_and_completed_production_records_stay_within_budget(self):
+        from crm.models import ActualCostEntry, ExchangeRate, ProductReferenceImage
+        from django.core.files.base import ContentFile
+        from crm.tests.test_restricted_production_files import PNG
+        from crm.services.order_lifecycle import build_lifecycle_profit_breakdown
+        self.client.force_login(self.user)
+        empty=Opportunity.objects.create(customer=self.customer)
+        self.check_route('opportunity_detail',8,(empty.pk,))
+        order=ProductionOrder.objects.create(opportunity=self.opportunity,customer=self.customer,title='Actual cost fixture',order_code='ACTUAL-COST')
+        Invoice.objects.filter(pk=self.invoice.pk).update(order=order,currency='BDT',invoice_region='BD')
+        life=OrderLifecycle.objects.create(customer=self.customer,opportunity=self.opportunity,invoice=self.invoice,production_order=order,status='production')
+        Shipment.objects.create(order=order,opportunity=self.opportunity,customer=self.customer,status='delivered')
+        ActualCostEntry.objects.create(production_order=order,opportunity=self.opportunity,item_name='Synthetic actual cost',actual_total_cost=Decimal('123.4567'))
+        ExchangeRate.objects.create(cad_to_bdt=Decimal('87.654321'))
+        for i in range(4):
+            ProductReferenceImage.objects.create(opportunity=self.opportunity,caption=f'Reference {i}',image=ContentFile(PNG, name=f'image-{i}.png'),slot=i+1,uploaded_by=self.other)
+        expected=build_lifecycle_profit_breakdown(OrderLifecycle.objects.select_related('invoice__quick_costing','production_order','costing','quotation','shipping_record').get(pk=life.pk))
+        self.check_route('opportunity_detail',8,(self.opportunity.pk,))
+        self.check_route('invoice_view',8,(self.invoice.pk,))
+        response=self.client.get(reverse('invoice_view',args=[self.invoice.pk]))
+        self.assertEqual(response.context['lifecycle_profit'],expected)
+        # A linked shipment also renders its existing order label without a lazy read.
+        life.shipping_record=Shipment.objects.get(order=order);life.save(update_fields=['shipping_record'])
+        self.check_route('invoice_view',8,(self.invoice.pk,))
 
     def test_recent_history_upsert_retention_and_user_isolation(self):
         from crm.services.platform_tools import track_recent_record

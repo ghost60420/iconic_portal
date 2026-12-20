@@ -44,7 +44,7 @@ def _source_for_invoice(invoice):
     return None
 
 
-def _select_records(opportunity, source, invoice, invoices=None, fallback_source=None):
+def _select_records(opportunity, source, invoice, invoices=None, fallback_source=None, *, fallback_source_resolved=False):
     if invoice is None:
         if invoices is not None:
             invoice = next((item for item in invoices if source is None or (
@@ -59,14 +59,14 @@ def _select_records(opportunity, source, invoice, invoices=None, fallback_source
             invoice = candidates.first()
     if source is None:
         source = _source_for_invoice(invoice) or fallback_source
-    if source is None and opportunity and opportunity.pk:
+    if source is None and opportunity and opportunity.pk and not fallback_source_resolved:
         quick = QuickCosting.objects.filter(opportunity=opportunity).order_by("-updated_at", "-pk").first()
         advanced = CostingHeader.objects.filter(opportunity=opportunity).order_by("-updated_at", "-pk").first()
         source = max([item for item in (quick, advanced) if item], key=lambda item: item.updated_at, default=None)
     return source, invoice
 
 
-def _approval_snapshot(opportunity, source, invoice, is_sample):
+def _approval_snapshot(opportunity, source, invoice, is_sample, *, display_source_details=None):
     # Approval/status timestamps are deliberate: recall, revision, reapproval or
     # changed commercial terms require a fresh production decision. Lifecycle-only
     # status changes such as invoiced -> production do not invalidate a release.
@@ -81,7 +81,9 @@ def _approval_snapshot(opportunity, source, invoice, is_sample):
         source_values["approval_state"] = "approved" if source.status in active_statuses else source.status
     source_lines = []
     source_smv = {}
-    if isinstance(source, CostingHeader):
+    if isinstance(source, CostingHeader) and display_source_details is not None:
+        source_lines, source_smv = display_source_details
+    elif isinstance(source, CostingHeader):
         source_lines = [{key: str(value) for key, value in row.items()} for row in source.line_items.order_by("pk").values()]
         smv = CostingSMV.objects.filter(costing_id=source.pk).values().first()
         source_smv = {key: str(value) for key, value in (smv or {}).items()}
@@ -108,11 +110,11 @@ def _fingerprint(snapshot):
 _DISPLAY_UNSET = object()
 
 
-def production_readiness(opportunity, *, source=None, invoice=None, user=None, invoices=None, production_orders=None, fallback_source=None, display_approval=_DISPLAY_UNSET, display_latest_revision=_DISPLAY_UNSET):
+def production_readiness(opportunity, *, source=None, invoice=None, user=None, invoices=None, production_orders=None, fallback_source=None, display_approval=_DISPLAY_UNSET, display_latest_revision=_DISPLAY_UNSET, fallback_source_resolved=False, display_source_details=None):
     # Optional records are request-local display inputs. Release validation calls
     # this without them and reloads locked records from the database.
     invoice_selected_here = invoice is None
-    source, invoice = _select_records(opportunity, source, invoice, invoices, fallback_source)
+    source, invoice = _select_records(opportunity, source, invoice, invoices, fallback_source, fallback_source_resolved=fallback_source_resolved)
     is_quick = isinstance(source, QuickCosting)
     is_sample = bool((is_quick and source.is_sampling) or (invoice and invoice.invoice_type == "sample"))
     payment = production_payment_requirement(invoice, is_sample=is_sample)
@@ -167,7 +169,7 @@ def production_readiness(opportunity, *, source=None, invoice=None, user=None, i
     # Temporary authorized policy: payment remains visible but does not gate
     # production release. Commercial approvals and release permissions still apply.
 
-    snapshot = _approval_snapshot(opportunity, source, invoice, is_sample)
+    snapshot = _approval_snapshot(opportunity, source, invoice, is_sample, display_source_details=display_source_details)
     fingerprint = _fingerprint(snapshot)
     release = None
     release_reason = ""

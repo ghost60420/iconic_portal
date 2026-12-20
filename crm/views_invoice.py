@@ -355,7 +355,7 @@ def _invoice_total_cad_equivalent(inv: Invoice) -> dict | None:
     currency = (getattr(inv, "currency", "") or "").upper().strip()
     if currency != "BDT":
         return None
-    rate = _latest_cad_to_bdt()
+    rate = (inv._display_rate or Decimal("0")) if hasattr(inv, "_display_rate") else _latest_cad_to_bdt()
     if rate <= 0:
         return {"available": False, "display": "", "rate": None}
     try:
@@ -2593,9 +2593,9 @@ def invoice_view(request, pk):
     from django.contrib.contenttypes.models import ContentType
     from django.db.models import Exists, OuterRef, Subquery, CharField, Case, When, Value
     from django.db.models.functions import Cast, Coalesce
-    from crm.models import FinanceOperation, FavoriteRecord, OrderLifecycle
+    from crm.models import FinanceOperation, FavoriteRecord, OrderLifecycle, Shipment
     from crm.services.platform_tools import display_rows_subquery, display_rows, remember_permitted_record
-    from crm.services.workflow_visibility import workflow_relationship_annotations, workflow_display_annotations, attach_workflow_display
+    from crm.services.workflow_visibility import workflow_relationship_annotations, workflow_display_annotations, attach_workflow_display, workflow_lifecycle_annotations, prepare_workflow_lifecycle
     payment_rows = InvoicePayment.objects.filter(invoice_id=OuterRef("pk")).select_related("production_order", "accounting_entry", "created_by").order_by("-payment_date", "-id")
     pending_rows = FinanceOperation.objects.filter(invoice_id=OuterRef("pk"), operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT).exclude(state__in=[FinanceOperation.STATE_POSTED, FinanceOperation.STATE_REJECTED, FinanceOperation.STATE_REVERSED])
     lifecycle_rows = OrderLifecycle.objects.filter(
@@ -2604,7 +2604,7 @@ def invoice_view(request, pk):
         Q(opportunity_id=OuterRef("costing_header__opportunity_id")) |
         Q(opportunity_id=OuterRef("order__opportunity_id")) | Q(lead_id=OuterRef("order__lead_id")) |
         Q(costing_id=OuterRef("order__costing_header_id")) | Q(quotation_id=OuterRef("order__costing_header_id"))
-    ).select_related(*LIFECYCLE_SELECT_RELATED, "production_order__product").annotate(_direct_invoice=Case(When(invoice_id=OuterRef("pk"), then=Value(1)), default=Value(0))).order_by("-_direct_invoice", "-updated_at", "-id")[:1]
+    ).select_related(*LIFECYCLE_SELECT_RELATED, "production_order__product", "costing__smv", "quotation__smv").annotate(**workflow_lifecycle_annotations(actuals=True)).annotate(_direct_invoice=Case(When(invoice_id=OuterRef("pk"), then=Value(1)), default=Value(0))).order_by("-_direct_invoice", "-updated_at", "-id")[:1]
     approved_revisions = QuickCosting.objects.filter(Q(pk=OuterRef("_display_revision_root")) | Q(revision_root_id=OuterRef("_display_revision_root"))).filter(status__in=QuickCosting.ACTIVE_APPROVED_STATUSES).order_by("-revision_number", "-approved_at", "-created_at", "-pk")[:1]
     timeline_rows = CRMAuditLog.objects.filter(module="invoices", record_id=Cast(OuterRef("pk"), output_field=CharField())).select_related("actor", "actor__employee_profile")[:50]
     invoices = scope_invoices_for_user(Invoice.objects.all(), request.user)
@@ -2612,6 +2612,8 @@ def invoice_view(request, pk):
         # Retain legacy invoice-manager access within their existing country flags.
         invoices = scope_by_financial_side(Invoice.objects.all(), request.user, "invoice_region")
     invoices = invoices.annotate(
+        _display_order_shipments=display_rows_subquery(Shipment.objects.filter(order_id=OuterRef("order_id")).select_related("order", "opportunity", "customer").order_by("-ship_date", "-created_at", "-id")[:1]),
+        _display_rate=Subquery(ExchangeRate.objects.order_by("-updated_at").values("cad_to_bdt")[:1]),
         _display_revision_root=Coalesce("quick_costing__revision_root_id", "quick_costing_id"),
         _display_opp_id=Coalesce("opportunity_id", "quick_costing__opportunity_id", "costing_header__opportunity_id", "order__opportunity_id"),
         _display_payments=display_rows_subquery(payment_rows),
@@ -2627,12 +2629,14 @@ def invoice_view(request, pk):
         invoices.select_related(
             "order",
             "order__opportunity",
+            "order__opportunity__lead__assigned_to",
             "order__lead",
             "customer",
             "opportunity",
             "opportunity__lead",
             "costing_header",
             "costing_header__opportunity",
+            "costing_header__opportunity__lead__assigned_to",
             "quick_costing",
             "quick_costing__opportunity",
             "quick_costing__opportunity__lead",
@@ -2653,6 +2657,8 @@ def invoice_view(request, pk):
     remember_permitted_record(request, "invoice", inv, is_favorite=inv._current_user_favorite)
     request._crm_record_timeline = ("invoices", str(inv.pk), display_rows(inv._display_timeline, CRMAuditLog))
     inv._display_payment_rows = display_rows(inv._display_payments, InvoicePayment)
+    if inv.order_id:
+        inv.order._workflow_shipment = inv._display_order_shipments
     from crm.services.financial_permissions import can_access_invoice, can_submit_finance_operation
     from crm.models import FinanceOperation
     from crm.services.production_payment import invoice_payment_summary
@@ -2660,7 +2666,7 @@ def invoice_view(request, pk):
     if not (can_view_invoice_from_approved_quotation(request.user, inv) or can_record_payment):
         return HttpResponseForbidden("Invoice manager access or an approved quotation invoice is required.")
     payment_context = _invoice_payment_history_context(inv, request.user)
-    lifecycle_matches = display_rows(inv._display_lifecycles, OrderLifecycle)
+    lifecycle_matches = display_rows(inv._display_lifecycles, OrderLifecycle, annotations=lifecycle_rows.query.annotations)
     navigation_lifecycle = lifecycle_matches[0] if lifecycle_matches else None
     lifecycle = navigation_lifecycle if navigation_lifecycle and navigation_lifecycle.invoice_id == inv.pk else None
     for opportunity in (inv.opportunity, inv.quick_costing.opportunity if inv.quick_costing else None,
@@ -2672,6 +2678,8 @@ def invoice_view(request, pk):
     if lifecycle:
         # Reuse the already loaded invoice graph for the read-only profit panel.
         lifecycle.invoice = inv
+        lifecycle._bdt_per_cad_rate = inv._display_rate or Decimal("0")
+        prepare_workflow_lifecycle(lifecycle)
     user_can_manage_invoices = can_manage_invoices(request.user)
     can_view_invoice_costing = user_can_manage_invoices and can_manage_invoice_internal_costing(request.user)
     lifecycle_profit = None

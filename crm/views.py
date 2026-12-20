@@ -751,10 +751,10 @@ def _calendar_link_payload():
     return payload
 
 
-def _opportunity_linked_record_labels(opportunity):
+def _opportunity_linked_relationships():
     # Keep the deletion guard's existing relationships and label order while
     # checking them in one query, including opportunities with no linked rows.
-    relationships = {
+    return {
         "production_orders": ("production orders", ProductionOrder.objects.filter(opportunity=OuterRef("pk"))),
         "invoices": ("invoices", Invoice.objects.filter(
             Q(order__opportunity=OuterRef("pk"))
@@ -771,7 +771,11 @@ def _opportunity_linked_record_labels(opportunity):
         "comments": ("comments", LeadComment.objects.filter(opportunity=OuterRef("pk"))),
         "events": ("calendar events", Event.objects.filter(opportunity=OuterRef("pk"))),
     }
-    flags = Opportunity.objects.filter(pk=opportunity.pk).annotate(
+
+
+def _opportunity_linked_record_labels(opportunity, *, flags=None):
+    relationships = _opportunity_linked_relationships()
+    flags = flags if flags is not None else Opportunity.objects.filter(pk=opportunity.pk).annotate(
         **{f"linked_{key}": Exists(queryset) for key, (_, queryset) in relationships.items()}
     ).values(*(f"linked_{key}" for key in relationships)).first() or {}
     return list(dict.fromkeys(label for key, (label, _) in relationships.items() if flags.get(f"linked_{key}")))
@@ -4091,7 +4095,8 @@ def opportunity_detail(request, pk):
     revision_rows = QuickCosting.objects.filter(
         Q(pk=OuterRef("_display_root")) | Q(revision_root_id=OuterRef("_display_root"))
     ).order_by("-revision_number", "-created_at", "-pk")
-    invoice_rows = with_invoice_payment_summary_states(invoice_queryset_for_opportunity(parent).select_related(None).select_related("customer", "quick_costing", "costing_header", "order")).annotate(
+    invoice_rows = with_invoice_payment_summary_states(invoice_queryset_for_opportunity(parent).select_related(None).select_related("customer", "quick_costing", "costing_header__smv", "order")).annotate(
+        _display_costing_lines=display_rows_subquery(CostingLineItem.objects.filter(costing_id=OuterRef("costing_header_id")).order_by("pk")),
         _display_root=Coalesce("quick_costing__revision_root_id", "quick_costing_id"),
         _display_latest_revision=Subquery(revision_rows.values("pk")[:1]),
     )
@@ -4119,7 +4124,7 @@ def opportunity_detail(request, pk):
         "production": ProductionOrder.objects.filter(opportunity_id=OuterRef("pk")).order_by("-created_at", "-id"),
         "invoices": invoice_rows,
         "approval": CRMAuditLog.objects.filter(module="opportunities", record_id=Cast(OuterRef("pk"), output_field=CharField()), action_type=CRMAuditLog.ACTION_APPROVED, field_name=APPROVAL_FIELD).select_related("actor")[:1],
-        "images": reference_images_for_opportunity(parent).select_related(None),
+        "images": reference_images_for_opportunity(parent).select_related(None).select_related("uploaded_by"),
         "timeline": CRMAuditLog.objects.filter(module="opportunities", record_id=Cast(OuterRef("pk"), output_field=CharField())).select_related("actor", "actor__employee_profile").order_by("-created_at", "-id")[:50],
     } if read_panels else {}
     if read_panels and not internal:
@@ -4141,7 +4146,7 @@ def opportunity_detail(request, pk):
                 )),
             ),
             request.user,
-        ).annotate(**({**{"_display_" + key: display_rows_subquery(query) for key, query in panels.items()}, **workflow_display_annotations()} if read_panels else {})),
+        ).annotate(**({**{"_display_" + key: display_rows_subquery(query) for key, query in panels.items()}, **workflow_display_annotations(), **{f"linked_{key}": Exists(query) for key, (_, query) in _opportunity_linked_relationships().items()}} if read_panels else {})),
         pk=pk,
     )
     remember_permitted_record(request, "opportunity", opportunity, is_favorite=opportunity._current_user_favorite)
@@ -4185,7 +4190,7 @@ def opportunity_detail(request, pk):
     # second set of linked-record existence queries just to hide that button.
     opportunity_can_hard_delete = not (
         quick_costings or costing_header
-        or _opportunity_linked_record_labels(opportunity)
+        or _opportunity_linked_record_labels(opportunity, flags={f"linked_{key}": getattr(opportunity, f"linked_{key}") for key in _opportunity_linked_relationships()} if read_panels else None)
     )
     task_assignee_options = [
         {
@@ -4599,11 +4604,19 @@ def opportunity_detail(request, pk):
         candidate = approvals[0] if approvals else None
         if candidate and candidate.actor_id == request.user.pk:
             candidate.actor = request.user
+        display_inputs["fallback_source_resolved"] = True
         display_inputs["display_approval"] = candidate
         source_invoice = readiness_invoices[0] if readiness_invoices else None
         latest = source_invoice._display_latest_revision if source_invoice and source_invoice.quick_costing_id else getattr(fallback_source, "_display_latest_revision", None)
         source_id = source_invoice.quick_costing_id if source_invoice and source_invoice.quick_costing_id else getattr(fallback_source, "pk", None)
         display_inputs["display_latest_revision"] = latest is None or latest == source_id
+        selected_source = (source_invoice.quick_costing or source_invoice.costing_header) if source_invoice and (source_invoice.quick_costing_id or source_invoice.costing_header_id) else fallback_source
+        if isinstance(selected_source, CostingHeader):
+            source_lines = display_rows(source_invoice._display_costing_lines, CostingLineItem) if source_invoice and source_invoice.costing_header_id == selected_source.pk else sorted(selected_source._prefetched_objects_cache["line_items"], key=lambda item: item.pk)
+            source_smv = getattr(selected_source, "smv", None)
+            def snapshot_values(record):
+                return {field.attname: str(getattr(record, field.attname)) for field in record._meta.concrete_fields} if record else {}
+            display_inputs["display_source_details"] = ([snapshot_values(line) for line in source_lines], snapshot_values(source_smv))
     production_readiness_context = production_readiness(
         opportunity, user=request.user, invoices=readiness_invoices,
         production_orders=prod_orders, fallback_source=fallback_source, **display_inputs,

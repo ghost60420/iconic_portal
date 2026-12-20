@@ -13,6 +13,8 @@ LIFECYCLE_SELECT_RELATED = (
     "lead",
     "lead__assigned_to",
     "opportunity",
+    "opportunity__assigned_to",
+    "opportunity__lead__assigned_to",
     "costing",
     "quotation",
     "invoice",
@@ -20,6 +22,7 @@ LIFECYCLE_SELECT_RELATED = (
     "invoice__customer",
     "production_order",
     "shipping_record",
+    "shipping_record__order",
 )
 
 
@@ -241,7 +244,44 @@ def _display_first(record, name, model, queryset):
         if result is not None and isinstance(record, Opportunity) and hasattr(result, "opportunity_id") and result.opportunity_id == record.pk:
             result.opportunity = record
         return result
-    return _first_or_none(queryset)
+    return _first_or_none(queryset() if callable(queryset) else queryset)
+
+
+def workflow_lifecycle_annotations(*, actuals=False):
+    from crm.services.platform_tools import display_rows_subquery
+    from crm.models import ActualCostEntry, CostingLineItem
+    from django.db.models import Sum
+    shipments = Shipment.objects.filter(order_id=OuterRef("production_order_id")).select_related("order", "opportunity", "customer").order_by("-ship_date", "-created_at", "-id")[:1]
+    values = {"_display_shipments": display_rows_subquery(shipments)}
+    if actuals:
+        for link in ("costing", "quotation"):
+            values[f"_display_{link}_lines"] = display_rows_subquery(CostingLineItem.objects.filter(costing_id=OuterRef(f"{link}_id")))
+        values["_display_actual_total"] = Subquery(ActualCostEntry.objects.filter(production_order_id=OuterRef("production_order_id")).order_by().values("production_order_id").annotate(total=Sum("actual_total_cost")).values("total"))
+    return values
+
+
+def prepare_workflow_lifecycle(lifecycle):
+    """Feed existing prefetch-aware profit/navigation code from fresh display rows."""
+    if lifecycle is None or not hasattr(lifecycle, "_display_shipments"):
+        return
+    from types import SimpleNamespace
+    from crm.models import CostingLineItem
+    from crm.services.platform_tools import display_rows
+    for link in ("costing", "quotation"):
+        costing = getattr(lifecycle, link)
+        payload = getattr(lifecycle, f"_display_{link}_lines", None)
+        if costing is not None and payload is not None:
+            costing._prefetched_objects_cache = {"line_items": display_rows(payload, CostingLineItem)}
+            costing._display_costing_inputs = True
+    if not lifecycle.production_order_id:
+        return
+    order = lifecycle.production_order
+    order._workflow_shipment = lifecycle._display_shipments
+    cached = getattr(order, "_prefetched_objects_cache", {})
+    cached["shipments"] = display_rows(lifecycle._display_shipments, Shipment)
+    if hasattr(lifecycle, "_display_actual_total"):
+        cached["actual_cost_entries"] = [SimpleNamespace(actual_total_cost=lifecycle._display_actual_total or Decimal("0"))]
+    order._prefetched_objects_cache = cached
 
 
 def find_workflow_lifecycle(
@@ -304,7 +344,7 @@ def find_workflow_lifecycle(
         return None
 
     return (
-        OrderLifecycle.objects.select_related(*LIFECYCLE_SELECT_RELATED)
+        OrderLifecycle.objects.select_related(*LIFECYCLE_SELECT_RELATED).annotate(**workflow_lifecycle_annotations())
         .filter(query)
         .order_by("-updated_at", "-id")
         .first()
@@ -328,6 +368,7 @@ def _hydrate_links(
     quick_costing_count = 1 if quick_costing else 0
 
     if lifecycle:
+        prepare_workflow_lifecycle(lifecycle)
         lead = lead or lifecycle.lead
         opportunity = opportunity or lifecycle.opportunity
         costing = costing or lifecycle.costing or lifecycle.quotation
@@ -412,7 +453,7 @@ def _hydrate_links(
         )
     if production_order and not shipment:
         shipment = _display_first(production_order, "_workflow_shipment", Shipment,
-            production_order.shipments.select_related("order", "opportunity", "customer")
+            lambda: production_order.shipments.select_related("order", "opportunity", "customer")
             .order_by("-ship_date", "-created_at", "-id")
         )
     if opportunity and not shipment and (relationships is None or relationships["has_shipment"]):

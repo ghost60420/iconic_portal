@@ -128,7 +128,7 @@ def _costing_buckets(costing):
     if not costing:
         return buckets
 
-    calc = compute_costing(costing.id)
+    calc = compute_costing(costing if getattr(costing, "_display_costing_inputs", False) else costing.id)
     if not calc:
         return buckets
 
