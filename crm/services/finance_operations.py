@@ -238,6 +238,20 @@ def _account_key_from_category(operation):
 def _transfer_preview(operation):
     if not operation.from_account_id or not operation.to_account_id:
         raise FinanceOperationError("A company transfer requires both source and destination accounts.")
+    if operation.state != FinanceOperation.STATE_POSTED:
+        for account in (operation.from_account, operation.to_account):
+            if not account.is_active or not account.gl_account.is_active or (
+                account.gl_account.account_type != FinancialAccount.TYPE_ASSET
+                or not account.gl_account.system_key
+            ):
+                raise FinanceOperationError("New transfers require active company accounts mapped to asset GL accounts.")
+        if operation.currency != operation.from_account.currency or operation.side != operation.from_account.side:
+            raise FinanceOperationError("Transfer source country and currency must match the sending account.")
+        if operation.details.get("transfer_service") == "TAPTAP_SEND" and (
+            operation.from_account.side != "CA" or operation.to_account.side != "BD"
+            or operation.details.get("purpose_code") != "FACTORY_FUNDING"
+        ):
+            raise FinanceOperationError("Taptap Send is approved only for Canada-to-Bangladesh factory funding.")
     destination_amount = money(operation.details.get("destination_amount") or operation.total_amount)
     destination_currency = operation.details.get("destination_currency") or operation.to_account.currency
     if destination_currency != operation.to_account.currency:

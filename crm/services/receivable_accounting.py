@@ -29,6 +29,8 @@ class ReceivableAccountingError(ValueError):
     pass
 
 
+FACTORY_FUNDING_ONLY_ACCOUNT_NAMES = ("taptap", "taptap send")
+
 CUSTOMER_PAYMENT_METHOD_CHOICES = (
     ("e_transfer", "E Transfer"),
     ("paypal", "PayPal"),
@@ -57,12 +59,27 @@ PAYMENT_METHOD_ACCOUNT_KINDS = {
 }
 
 
+def customer_payment_method_available(payment_method, side, currency):
+    """Approved new receipt methods; legacy codes retain their existing handling."""
+    if payment_method == "e_transfer":
+        return side == "CA" and currency == "CAD"
+    if payment_method == "cash":
+        return (side, currency) in {("CA", "CAD"), ("BD", "BDT")}
+    if payment_method == "bank_transfer":
+        return (side, currency) in {("CA", "CAD"), ("BD", "BDT")} or currency == "USD"
+    return True
+
+
 def validate_customer_payment_account(*, payment_account, side, currency, payment_method):
     if payment_account is None:
         raise ReceivableAccountingError("Select the receiving bank, PayPal, or cash account.")
+    if payment_account.name.strip().casefold() in FACTORY_FUNDING_ONLY_ACCOUNT_NAMES:
+        raise ReceivableAccountingError("Taptap Send is factory-funding transfer only, not a customer receiving account.")
     side = (side or "").upper().strip()
     currency = (currency or "").upper().strip()
     method = (payment_method or "").lower().strip()
+    if not customer_payment_method_available(method, side, currency):
+        raise ReceivableAccountingError("This customer payment method is not approved for this country and currency.")
     allowed_kinds = PAYMENT_METHOD_ACCOUNT_KINDS.get(method, set())
     if not payment_account.is_active or not payment_account.gl_account.is_active:
         raise ReceivableAccountingError("The selected payment account is inactive.")

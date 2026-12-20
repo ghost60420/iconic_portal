@@ -198,6 +198,9 @@ def employee_department(user):
 
 
 def get_access(user):
+    cached = getattr(user, "_crm_request_access", None)
+    if cached is not None and cached.user_id == user.pk:
+        return cached
     access, _created = UserAccess.objects.get_or_create(user=user)
     return access
 

@@ -54,6 +54,7 @@ def invoice_list_access(view_func):
 
     @wraps(view_func)
     def wrapper(request, *args, **kwargs):
+        inv.prepare_invoice_list_request(request.user)
         if not inv.can_manage_invoices(request.user) and inv.can_select_invoice_payment(request.user):
             return view_func(request, *args, **kwargs)
         return accounting_view(request, *args, **kwargs)

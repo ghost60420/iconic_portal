@@ -1114,7 +1114,7 @@ class FinanceOperationsTests(TestCase):
                 "business_purpose": "FACTORY_FUNDING",
                 "notes": "Verified cross-country transfer",
                 "transfer_type": direction,
-                "transfer_service": "TAPTAP_SEND",
+                "transfer_service": "TAPTAP_SEND" if direction == TRANSFER_TYPE_CA_TO_BD else "BANK_WIRE",
                 "other_transfer_service": "",
                 "from_account": source.pk,
                 "amount": amount_sent,

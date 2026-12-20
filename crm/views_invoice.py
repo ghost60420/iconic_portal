@@ -165,6 +165,32 @@ def can_select_invoice_payment(user):
     return can_submit_finance_operation(user, "CUSTOMER_PAYMENT")
 
 
+def prepare_invoice_list_request(user):
+    """Reuse request-local access data; preserve Django's permission semantics."""
+    if not user.is_authenticated or not user.is_active or user.is_superuser:
+        return
+    from django.contrib.auth.models import Permission
+    from .models_access import UserAccess
+
+    access = UserAccess.objects.select_related(
+        "user__employee_profile", "user__employee_profile__department_ref",
+    ).filter(user_id=user.pk).first()
+    if access is not None:
+        user._crm_request_access = access
+        user._crm_user_access_cached = access
+        user._state.fields_cache["access"] = access
+        user._state.fields_cache["employee_profile"] = access.user._state.fields_cache.get("employee_profile")
+    # The default ModelBackend combines these same direct/group permissions.
+    # Leave alternative backends untouched, and never cache grants across requests.
+    if tuple(settings.AUTHENTICATION_BACKENDS) == ("django.contrib.auth.backends.ModelBackend",):
+        user._perm_cache = {
+            f"{app_label}.{codename}"
+            for app_label, codename in Permission.objects.filter(
+                Q(user=user) | Q(group__user=user)
+            ).values_list("content_type__app_label", "codename").distinct()
+        }
+
+
 def can_create_invoice_from_approved_quotation(user):
     return bool(
         can_manage_invoices(user)

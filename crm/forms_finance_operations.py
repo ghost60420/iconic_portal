@@ -1309,7 +1309,11 @@ class MoneyTransferOperationForm(BankCashOperationForm):
         super().__init__(*args, **kwargs)
         accessible_sides = accessible_financial_sides(self.user)
         accounts = scope_bank_accounts_for_user(
-            CashBankAccount.objects.filter(is_active=True).select_related("gl_account"), self.user
+            CashBankAccount.objects.filter(
+                is_active=True, gl_account__is_active=True,
+                gl_account__account_type=FinancialAccount.TYPE_ASSET,
+                gl_account__system_key__isnull=False,
+            ).exclude(gl_account__system_key="").select_related("gl_account"), self.user
         ).filter(side__in=accessible_sides).order_by("side", "name")
         self.fields["from_account"].queryset = accounts
         self.fields["to_account"].queryset = accounts
@@ -1414,6 +1418,12 @@ class MoneyTransferOperationForm(BankCashOperationForm):
         destination = cleaned.get("to_account")
         if not source or not destination or not transfer_type:
             return cleaned
+
+        if cleaned.get("transfer_service") == "TAPTAP_SEND" and (
+            transfer_type != TRANSFER_TYPE_CA_TO_BD
+            or cleaned.get("business_purpose") != "FACTORY_FUNDING"
+        ):
+            self.add_error("transfer_service", "Taptap Send is approved only for Canada-to-Bangladesh factory funding.")
 
         expected_sides = {
             TRANSFER_TYPE_CA_TO_BD: ("CA", "BD"),

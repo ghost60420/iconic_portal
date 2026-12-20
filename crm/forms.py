@@ -54,6 +54,8 @@ from .services.payment_reconciliation import (
     invoice_payment_side,
 )
 from .services.receivable_accounting import (
+    FACTORY_FUNDING_ONLY_ACCOUNT_NAMES,
+    customer_payment_method_available,
     CUSTOMER_PAYMENT_METHOD_CHOICES,
     PAYMENT_METHOD_ACCOUNT_KINDS,
 )
@@ -1974,7 +1976,9 @@ class InvoicePaymentForm(forms.ModelForm):
                     gl_account__is_active=True,
                     gl_account__account_type="ASSET",
                     gl_account__system_key__isnull=False,
-                ).select_related("gl_account").order_by("kind", "name")
+                ).exclude(gl_account__system_key="").select_related("gl_account").order_by("kind", "name")
+                for funding_only_name in FACTORY_FUNDING_ONLY_ACCOUNT_NAMES:
+                    accounts = accounts.exclude(name__iexact=funding_only_name)
             self.fields["payment_account"].queryset = accounts
             eligible_accounts = list(accounts)
             account_choices = [(account.pk, str(account)) for account in eligible_accounts]
@@ -1984,6 +1988,7 @@ class InvoicePaymentForm(forms.ModelForm):
                 available_methods = [
                     (method, label) for method, label in CUSTOMER_PAYMENT_METHOD_CHOICES
                     if account_kinds & PAYMENT_METHOD_ACCOUNT_KINDS.get(method, set())
+                    and customer_payment_method_available(method, invoice_side, invoice_currency)
                 ]
                 self.fields["payment_method"].choices = available_methods
                 self.fields["payment_method"].initial = available_methods[0][0] if available_methods else ""
@@ -1991,7 +1996,7 @@ class InvoicePaymentForm(forms.ModelForm):
                     "This payment method is unavailable: no eligible receiving account is configured for this invoice's country and currency. Ask Finance to confirm the account and asset mapping."
                 )
                 unavailable_labels = [label for method, label in CUSTOMER_PAYMENT_METHOD_CHOICES
-                                      if not account_kinds & PAYMENT_METHOD_ACCOUNT_KINDS.get(method, set())]
+                                      if (method, label) not in available_methods]
                 if unavailable_labels and account_choices:
                     self.configuration_warnings.append(
                         f"{', '.join(unavailable_labels)} unavailable for {invoice_side}/{invoice_currency}: no eligible receiving account. Ask Finance to confirm an active account and its Financial Core asset mapping. Available payment methods can still be used."
