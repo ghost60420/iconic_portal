@@ -93,6 +93,17 @@ class CRMViewsTests(TestCase):
         self.assertNotContains(response, "Posted revenue")
         self.assertEqual(self.client.get(reverse("main_dashboard"), {"view": "ceo"}).status_code, 403)
 
+    def test_superuser_read_only_membership_preserves_authorized_shortcuts(self):
+        # ReadOnlyRoleMiddleware exempts superusers. Cards must follow that rule
+        # without changing the user's membership or any endpoint permission.
+        readonly = Group.objects.get_or_create(name="Read Only")[0]
+        self.ceo.groups.add(readonly)
+        self.select("daily")
+        response, _ = self.budget()
+        for key in ("lead", "quotation", "invoice", "payment", "release"):
+            self.assertContains(response, f'data-action="{key}"')
+        self.assertTrue(self.ceo.groups.filter(pk=readonly.pk).exists())
+
     def test_read_only_and_restricted_users_keep_their_boundaries(self):
         self.sales.groups.add(Group.objects.get_or_create(name="Read Only")[0])
         self.client.force_login(self.sales); self.select("daily")

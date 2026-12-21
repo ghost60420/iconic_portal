@@ -271,7 +271,7 @@ def daily_action_cards(user):
     from crm.services.invoice_state import can_manage_invoices
     from crm.services.operations_permissions import can_release_production, operations_group_names
 
-    write = "read only" not in operations_group_names(user)
+    write = user.is_superuser or "read only" not in operations_group_names(user)
     costing = can_access(user, "can_costing") and can_access(user, "can_view_internal_costing")
     lead = can_access(user, "can_leads")
     opportunities = can_access(user, "can_opportunities")
