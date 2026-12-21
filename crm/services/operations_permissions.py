@@ -225,6 +225,7 @@ def prepare_request_permissions(user):
     ).annotate(items=JSONArray("name", distinct=True)).values("items")
     queryset = get_user_model().objects.select_related(
         "access", "employee_profile", "employee_profile__department_ref",
+        "employee_profile__position_ref",
     ).annotate(_request_groups=Subquery(groups))
     default_backend = tuple(settings.AUTHENTICATION_BACKENDS) == ("django.contrib.auth.backends.ModelBackend",)
     if default_backend and not user.is_superuser:
