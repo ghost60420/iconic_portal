@@ -1,0 +1,73 @@
+{% load static crm_people platform_tools crm_extras %}
+      <details {% if production_section_response %}open{% endif %} class="production-panel production-raw-details">
+        <summary>
+          <span>Activity and Notes</span>
+          <small>Production updates, comments, and history</small>
+        </summary>
+
+        <div class="production-ops-timeline">
+          {% for item in production_activity %}
+            <article class="production-ops-timeline-item {{ item.tone }}">
+              <div>
+                <strong>{{ item.action }}</strong>
+                <span>{{ item.actor }} / {{ item.time|date:"M j, Y H:i" }}</span>
+              </div>
+              <small>{{ item.status }}</small>
+            </article>
+          {% empty %}
+            <div class="production-empty-inline">No production activity yet.</div>
+          {% endfor %}
+        </div>
+
+        <form method="post" enctype="multipart/form-data" class="production-note-form">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="add_comment">
+          <label>
+            <span>Internal note</span>
+            <textarea name="comment_text" rows="3" placeholder="Write a note about this production order" data-mention-input data-mention-url="{% url 'mention_suggestions' %}"></textarea>
+          </label>
+          <label>
+            <span>Attachment</span>
+            <input type="file" name="attachment">
+          </label>
+          <button type="submit" class="production-btn production-btn--primary">Save Note</button>
+        </form>
+
+        {% if comments %}
+          <div class="production-timeline">
+            {% for c in comments %}
+              <article class="production-timeline-item">
+                <div>
+                  {% include "crm/includes/chatter_identity.html" with c=c %}
+                  <span>{% if c.production %}Production{% elif c.opportunity %}Opportunity{% else %}Lead{% endif %}{% if c.is_ai %} / AI{% endif %}</span>
+                </div>
+                <p>{{ c.content|highlight_mentions|linebreaksbr }}</p>
+                {% if c.attachment %}
+                  <a href="{{ c.attachment.url }}" target="_blank" rel="noopener">Open attachment</a>
+                {% endif %}
+                <div class="production-timeline-actions">
+                  {% if c.production %}
+                    <a href="{% url 'production_detail' c.production.pk %}">Open production</a>
+                  {% elif c.opportunity %}
+                    <a href="{% url 'opportunity_detail' c.opportunity.pk %}">Open opportunity</a>
+                  {% elif c.lead %}
+                    <a href="{% url 'lead_detail' c.lead.pk %}">Open lead</a>
+                  {% endif %}
+                  <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="toggle_pin_comment">
+                    <input type="hidden" name="comment_id" value="{{ c.id }}">
+                    <button type="submit" class="production-btn production-btn--tiny production-btn--ghost">{% if c.pinned %}Unpin{% else %}Pin{% endif %}</button>
+                  </form>
+                </div>
+              </article>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="production-empty-inline">No activity notes yet.</div>
+        {% endif %}
+      </details>
+<details class="production-panel production-raw-details">
+  <summary><span>Record History</span><small>Chronological audit timeline</small></summary>
+  {% record_timeline_panel "production" order.pk %}
+</details>

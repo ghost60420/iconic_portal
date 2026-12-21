@@ -1,0 +1,78 @@
+{% load static crm_people platform_tools crm_extras %}
+      <article class="production-panel">
+        <div class="production-panel-head">
+          <div>
+            <h2>Shipment Information</h2>
+            <p>Shipment status, tracking, carrier, delivery dates, and shipping actions.</p>
+          </div>
+          <div class="production-panel-actions">
+            <a href="{% url 'shipping_add_for_order' order.pk %}" class="production-btn production-btn--tiny production-btn--primary">Add Shipment</a>
+            <a href="{% url 'shipment_list' %}" class="production-btn production-btn--tiny production-btn--ghost">Shipping List</a>
+          </div>
+        </div>
+
+        <div class="production-shipment-focus {% if shipment_pending %}needs-action{% endif %}">
+          <div>
+            <span>Linked shipment</span>
+            {% if latest_shipment %}
+              <strong>{{ latest_shipment.get_status_display }}</strong>
+              <small>
+                {{ latest_shipment.get_carrier_display }}
+                {% if latest_shipment.tracking_number %} / {{ latest_shipment.tracking_number }}{% endif %}
+              </small>
+            {% else %}
+              <strong>{% if shipment_pending %}Ready to create{% else %}No shipment yet{% endif %}</strong>
+              <small>{% if shipment_pending %}Production is near shipping readiness.{% else %}Create when packing or shipping begins.{% endif %}</small>
+            {% endif %}
+          </div>
+          <div class="production-panel-actions">
+            {% if latest_shipment %}
+              <a href="{% url 'shipment_detail' latest_shipment.pk %}" class="production-btn production-btn--tiny production-btn--primary">Open Shipment</a>
+              <a href="{% url 'shipment_edit' latest_shipment.pk %}" class="production-btn production-btn--tiny production-btn--ghost">Update</a>
+            {% else %}
+              <a href="{% url 'shipping_add_for_order' order.pk %}" class="production-btn production-btn--tiny production-btn--primary">Create Shipment</a>
+            {% endif %}
+          </div>
+        </div>
+
+        {% if shipments %}
+          <div class="production-table-wrap">
+            <table class="production-mini-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Carrier</th>
+                  <th>Tracking</th>
+                  <th>Boxes</th>
+                  <th>Weight kg</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for s in shipments %}
+                  <tr>
+                    <td>{{ s.ship_date|date:"Y-m-d"|default:"-" }}</td>
+                    <td>{{ s.get_carrier_display }}</td>
+                    <td>
+                      {% if s.tracking_number %}
+                        {% if s.tracking_url %}
+                          <a href="{{ s.tracking_url }}" target="_blank" rel="noopener">{{ s.tracking_number }}</a>
+                        {% else %}
+                          {{ s.tracking_number }}
+                        {% endif %}
+                      {% else %}
+                        -
+                      {% endif %}
+                    </td>
+                    <td>{{ s.box_count|default:"-" }}</td>
+                    <td>{{ s.total_weight_kg|default:"-" }}</td>
+                    <td><span class="production-status-badge {{ s.status }}">{{ s.get_status_display }}</span></td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <div class="production-empty-inline">No shipments yet.</div>
+        {% endif %}
+      </article>

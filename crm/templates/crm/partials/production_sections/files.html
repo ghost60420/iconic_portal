@@ -1,0 +1,61 @@
+{% load static crm_people platform_tools crm_extras %}
+      <article class="production-panel" id="production-files">
+        <div class="production-panel-head">
+          <div>
+            <h2>Attachments</h2>
+            <p>Photos, files, progress images, tech packs, and approval documents.</p>
+          </div>
+        </div>
+
+        <form action="{% url 'production_attachment_add' order.pk %}" method="post" enctype="multipart/form-data" class="production-upload-form">
+          {% csrf_token %}
+          <label>
+            <span>File</span>
+            <input type="file" name="file">
+          </label>
+          <label>
+            <span>File name</span>
+            <input type="text" name="name" placeholder="Optional file name">
+          </label>
+          <button type="submit" class="production-btn production-btn--primary">Upload</button>
+        </form>
+
+        <div class="production-doc-links">
+          <a href="{% url 'production_order_sheet_pdf' order.pk %}" class="production-doc-link">Order sheet PDF</a>
+          <a href="{% url 'production_packing_list_pdf' order.pk %}" class="production-doc-link">Packing list PDF</a>
+          {% if can_view_lifecycle_profit and order.costing_header %}
+            <a href="{% url 'cost_sheet_detail' order.costing_header.pk %}" class="production-doc-link">Open costing #{{ order.costing_header.pk }}</a>
+          {% elif can_view_lifecycle_profit and cost_sheet_active %}
+            <span class="production-doc-static">Legacy cost sheet v{{ cost_sheet_active.version_number }}</span>
+          {% endif %}
+          {% for invoice in invoices %}
+            <a href="{% url 'invoice_view' invoice.pk %}" class="production-doc-link">Invoice {{ invoice.invoice_number }}</a>
+          {% endfor %}
+        </div>
+
+        <div class="production-file-list">
+          {% if attachments %}
+            {% for att in attachments %}
+              <div class="production-file-row">
+                <div>
+                  {% if att.file %}
+                    <a href="{{ att.file.url }}" target="_blank" rel="noopener">{{ att.name|default:att.file.name }}</a>
+                  {% else %}
+                    <strong>{{ att.name|default:"Attachment file missing" }}</strong>
+                  {% endif %}
+                  <span>{{ att.created_at|date:"M j, Y H:i" }}</span>
+                </div>
+                <form action="{% url 'production_attachment_delete' order.pk att.pk %}" method="post">
+                  {% csrf_token %}
+                  <button type="submit" class="production-btn production-btn--tiny production-btn--danger" onclick="return confirm('Delete this file?');">Delete</button>
+                </form>
+              </div>
+            {% endfor %}
+          {% else %}
+            <div class="production-empty-inline">No files added yet.</div>
+          {% endif %}
+        </div>
+      </article>
+
+      {% include "crm/partials/product_reference_images.html" %}
+      {% include "crm/partials/production_progress_photos.html" %}

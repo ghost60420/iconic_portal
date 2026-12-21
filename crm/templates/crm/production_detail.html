@@ -20,7 +20,7 @@
       </div>
 
       <div class="production-hero-copy">
-        <p class="production-eyebrow">Factory order workspace</p>
+        <p class="production-eyebrow">Factory order workspace</p><p>Update stages and planned dates here. Open detailed sections when you need materials, files or history.</p>
         <h1>{{ order.purchase_order_number|default:"Production Order" }}</h1>
         <div class="production-hero-title">{{ order.title }}</div>
         <div class="production-hero-meta">
@@ -69,13 +69,12 @@
       {% if is_bangladesh_local_sewing and can_view_local_sewing_financials %}
         <a href="{% url 'invoice_add_bd' %}?order_id={{ order.pk }}" class="production-btn production-btn--ghost">Create BDT Invoice</a>
       {% endif %}
-      <a href="#stage-progress" class="production-btn production-btn--ghost">Update Status</a>
+      <a href="#stage-progress" class="production-btn production-btn--ghost">Update Stages</a>
       <a href="{% url 'production_next_stage' order.pk %}" class="production-btn production-btn--ghost">Next Stage</a>
-      <a href="#production-files" class="production-btn production-btn--ghost">Upload File</a>
+      <a href="{% url 'production_order_sheet_pdf' order.pk %}" class="production-btn production-btn--ghost">Order Sheet</a>
+      <a href="#step5-section-activity" class="production-btn production-btn--ghost">Production Notes</a>
+      <a href="#step5-section-files" class="production-btn production-btn--ghost">Upload File</a>
       <a href="{% url 'shipping_add_for_order' order.pk %}" class="production-btn production-btn--ghost">Move to Shipping</a>
-      {% if opportunity %}
-        <a href="{% url 'opportunity_detail' opportunity.pk %}" class="production-btn production-btn--ghost">Open Opportunity</a>
-      {% endif %}
       <a href="{% url 'production_ai_help' order.pk %}" class="production-btn production-btn--ghost">AI Help</a>
       <a href="{% url 'production_list' %}" class="production-btn production-btn--ghost">Back to Production</a>
       {% if can_archive_records and not order.is_archived %}
@@ -105,7 +104,6 @@
     </div>
   </section>
 
-  {% include "crm/partials/production_invoice_payment_summary.html" %}
 
   {% if production_lifecycle_banner %}
     <section class="production-panel" aria-label="Production lifecycle status" style="border-color:rgba(34,197,94,0.45); background:rgba(34,197,94,0.08);">
@@ -127,40 +125,8 @@
     </section>
   {% endif %}
 
-  {% if is_bangladesh_local_sewing %}
-  <section class="production-panel" aria-label="Bangladesh financial summary">
-    <div class="production-panel-head">
-      <div>
-        <h2>Bangladesh Financial Summary</h2>
-        <p>Local sewing financials in BDT. Production workflow continues below.</p>
-      </div>
-      <span class="production-status-badge {{ operational_status }}" data-stage-operational-status="{{ operational_status }}">{{ operational_status_label }}</span>
-    </div>
-    <div class="production-approved-grid">
-      <article><span>Service Type</span><strong>Bangladesh Local Sewing</strong></article>
-      <article><span>Local Currency</span><strong>BDT</strong></article>
-      <article><span>Customer</span><strong>{% if customer %}{{ customer.account_brand|default:customer.contact_name }}{% else %}Not linked{% endif %}</strong></article>
-      <article><span>Product</span><strong>{% if product %}{{ product.name }}{% else %}{{ order.style_name|default:order.title }}{% endif %}</strong></article>
-      <article><span>Quantity</span><strong>{{ local_sewing.quantity }}</strong></article>
-      {% if can_view_local_sewing_financials %}
-        <article><span>Sewing charge per piece</span><strong>{{ local_sewing.sewing_charge_per_piece|finance_money:"BDT" }}</strong></article>
-        <article><span>Total sewing revenue</span><strong>{{ local_sewing.total_sewing_revenue|finance_money:"BDT" }}</strong></article>
-        <article><span>Sewing cost per piece</span><strong>{% if local_sewing.cost_available %}{{ local_sewing.sewing_cost_per_piece|finance_money:"BDT" }}{% else %}Cost unavailable{% endif %}</strong></article>
-        <article><span>Total sewing cost</span><strong>{% if local_sewing.cost_available %}{{ local_sewing.total_sewing_cost|finance_money:"BDT" }}{% else %}Cost unavailable{% endif %}</strong></article>
-        <article><span>Extra local cost</span><strong>{{ local_sewing.extra_local_cost|finance_money:"BDT" }}</strong></article>
-        <article><span>Profit</span><strong>{% if local_sewing.profit != None %}{{ local_sewing.profit|finance_money:"BDT" }}{% else %}N/A{% endif %}</strong></article>
-        <article><span>Margin</span><strong>{% if local_sewing.margin != None %}{{ local_sewing.margin|floatformat:2 }}%{% else %}Margin N/A{% endif %}</strong></article>
-      {% endif %}
-      <article><span>Start date</span><strong>{{ local_sewing.start_date|date:"M j, Y"|default:"Not started" }}</strong></article>
-      <article><span>End date</span><strong>{{ local_sewing.end_date|date:"M j, Y"|default:"In progress" }}</strong></article>
-      <article><span>Days used</span><strong>{{ local_sewing.days_used|default:"N/A" }}</strong></article>
-      <article><span>Daily output</span><strong>{% if local_sewing.daily_output != None %}{{ local_sewing.daily_output|floatformat:2 }} pcs{% else %}N/A{% endif %}</strong></article>
-      <article><span>Completed quantity</span><strong>{{ local_sewing.completed_quantity }}</strong></article>
-      <article><span>Rejected quantity</span><strong>{{ local_sewing.rejected_quantity }}</strong></article>
-      <article><span>Status</span><strong data-stage-operational-status="{{ operational_status }}">{{ operational_status_label }}</strong></article>
-    </div>
-  </section>
-  {% endif %}
+{% if is_bangladesh_local_sewing and can_view_local_sewing_financials %}{% if production_lazy %}{% include "crm/partials/production_section_loader.html" with section_key="finance" section_title="Local Financial Summary" %}{% else %}{% include "crm/partials/production_sections/finance.html" %}{% endif %}
+{% endif %}
   <nav class="production-mobile-action-bar" aria-label="Factory quick actions">
     <a href="{% url 'production_next_stage' order.pk %}" class="production-btn production-btn--primary">Next Stage</a>
     {% if stages %}
@@ -231,22 +197,7 @@
     {% endif %}
   </section>
 
-  <section class="production-snapshot-grid" aria-label="Production summary">
-    <article class="production-snapshot-card">
-      <span>Production Order Number</span>
-      <strong>{{ order.purchase_order_number|default:"Not set" }}</strong>
-      <small>{{ order.title }}</small>
-    </article>
-    <article class="production-snapshot-card">
-      <span>Client</span>
-      <strong>{% if customer %}{{ customer.contact_name|default:customer.account_brand|default:customer }}{% elif lead %}{{ lead.contact_name|default:lead.account_brand|default:lead }}{% else %}Not linked{% endif %}</strong>
-      <small>Customer contact</small>
-    </article>
-    <article class="production-snapshot-card">
-      <span>Brand</span>
-      <strong>{% if customer %}{{ customer.account_brand|default:"Not set" }}{% elif lead %}{{ lead.account_brand|default:"Not set" }}{% else %}Not set{% endif %}</strong>
-      <small>Buyer brand</small>
-    </article>
+  <section class="production-snapshot-grid" aria-label="Daily production information">
     <article class="production-snapshot-card">
       <span>Quantity</span>
       <strong>{{ order.qty_total }}</strong>
@@ -263,34 +214,9 @@
       <small>Assigned employees</small>
     </article>
     <article class="production-snapshot-card">
-      <span>Merchant</span>
-      <strong>{% if lead and lead.assigned_to %}{{ lead.assigned_to.get_full_name|default:lead.assigned_to.username }}{% elif lead and lead.owner %}{{ lead.owner }}{% else %}Not assigned{% endif %}</strong>
-      <small>Sales / merchandising owner</small>
-    </article>
-    <article class="production-snapshot-card">
-      <span>Factory</span>
-      <strong>{{ order.get_factory_location_display|default:"Not set" }}</strong>
-      <small>Assigned facility</small>
-    </article>
-    <article class="production-snapshot-card">
-      <span>Estimated completion</span>
+      <span>Delivery Date</span>
       <strong>{% if order.bulk_deadline %}{{ order.bulk_deadline|date:"M j, Y" }}{% else %}Not scheduled{% endif %}</strong>
       <small>{% if order.bulk_deadline %}{{ order.bulk_deadline|timeuntil }} remaining{% else %}No target date{% endif %}</small>
-    </article>
-    <article class="production-snapshot-card">
-      <span>Actual completion</span>
-      <strong>{% if latest_shipment and latest_shipment.status == "delivered" %}{% if latest_shipment.ship_date %}{{ latest_shipment.ship_date|date:"M j, Y" }}{% else %}{{ latest_shipment.updated_at|date:"M j, Y" }}{% endif %}{% else %}Not completed{% endif %}</strong>
-      <small>{% if latest_shipment %}{{ latest_shipment.get_status_display }}{% else %}No shipment yet{% endif %}</small>
-    </article>
-    <article class="production-snapshot-card">
-      <span>Current Operational Status</span>
-      <strong data-stage-operational-status="{{ operational_status }}">{{ operational_status_label }}</strong>
-      <small data-stage-progress-label>{{ percent_done }}% complete</small>
-    </article>
-    <article class="production-snapshot-card">
-      <span>Sample or Bulk</span>
-      <strong>{{ order.get_production_order_type_display|default:"Bulk Production" }}</strong>
-      <small>{{ order.get_order_type_display|default:"Order type not set" }}</small>
     </article>
     <article class="production-snapshot-card">
       <span>Shipment Status</span>
@@ -298,59 +224,43 @@
       <small>{% if latest_shipment.tracking_number %}{{ latest_shipment.tracking_number }}{% else %}No tracking number{% endif %}</small>
     </article>
     <article class="production-snapshot-card">
-      <span>Reject Quantity</span>
-      <strong>{{ order.qty_reject }}</strong>
-      <small>{{ reject_percent }}% of order</small>
-    </article>
-    <article class="production-snapshot-card">
-      <span>Next Required Action</span>
+      <span>Current Stage</span>
       <strong>{{ next_required_action }}</strong>
       <small>{{ priority_badge.reason }}</small>
     </article>
   </section>
+  <details class="production-panel production-raw-details" id="step5-order-information">
+    <summary><span>Additional Order Information</span><small>Customer contact, merchandising, completion and quantities</small></summary>
+    <div class="production-snapshot-grid">
+    <article class="production-snapshot-card">
+      <span>Client</span>
+      <strong>{% if customer %}{{ customer.contact_name|default:customer.account_brand|default:customer }}{% elif lead %}{{ lead.contact_name|default:lead.account_brand|default:lead }}{% else %}Not linked{% endif %}</strong>
+      <small>Customer contact</small>
+    </article>
+    <article class="production-snapshot-card">
+      <span>Merchant</span>
+      <strong>{% if lead and lead.assigned_to %}{{ lead.assigned_to.get_full_name|default:lead.assigned_to.username }}{% elif lead and lead.owner %}{{ lead.owner }}{% else %}Not assigned{% endif %}</strong>
+      <small>Sales / merchandising owner</small>
+    </article>
+    <article class="production-snapshot-card">
+      <span>Actual completion</span>
+      <strong>{% if latest_shipment and latest_shipment.status == "delivered" %}{% if latest_shipment.ship_date %}{{ latest_shipment.ship_date|date:"M j, Y" }}{% else %}{{ latest_shipment.updated_at|date:"M j, Y" }}{% endif %}{% else %}Not completed{% endif %}</strong>
+      <small>{% if latest_shipment %}{{ latest_shipment.get_status_display }}{% else %}No shipment yet{% endif %}</small>
+    </article>
+    <article class="production-snapshot-card">
+      <span>Sample or Bulk</span>
+      <strong>{{ order.get_production_order_type_display|default:"Bulk Production" }}</strong>
+      <small>{{ order.get_order_type_display|default:"Order type not set" }}</small>
+    </article>
+    <article class="production-snapshot-card">
+      <span>Reject Quantity</span>
+      <strong>{{ order.qty_reject }}</strong>
+      <small>{{ reject_percent }}% of order</small>
+    </article>
+    </div>
+  </details>
 
-  {% if order.source_quotation_id or order.approved_price_locked_at %}
-    <details class="production-panel production-raw-details" aria-label="Production order source quotation">
-      <summary>
-        <span>Source Quotation</span>
-        <small>Production Order Source of Truth: Approved Quotation Snapshot, read only</small>
-      </summary>
-      <div class="production-muted-block"><span class="production-status-badge approved">Price locked</span></div>
-
-      <div class="production-approved-grid">
-	        <article><span>Purchase Order Number</span><strong>{{ order.purchase_order_number }}</strong></article>
-	        <article><span>Quotation ID</span><strong>{% if order.source_quotation_id %}<a href="{% url 'cost_sheet_client_quotation' order.source_quotation_id %}">{{ order.quotation_number_snapshot }}</a>{% else %}{{ order.quotation_number_snapshot|default:"-" }}{% endif %}</strong></article>
-		        {% if source_quick_costing %}
-		          <article><span>Quick Costing</span><strong><a href="{% url 'quick_costing_detail' source_quick_costing.pk %}">QC-{{ source_quick_costing.pk }}</a></strong></article>
-		          <article><span>Status</span><strong><span class="production-status-badge quick-{{ source_quick_costing.status }}">{{ source_quick_costing.get_status_display }}</span></strong></article>
-		          <article><span>Current Revision</span><strong>{{ source_quick_costing.revision_label }}</strong></article>
-	          <article><span>Previous Revision</span><strong>{% if source_quick_costing.previous_revision %}<a href="{% url 'quick_costing_detail' source_quick_costing.previous_revision.pk %}">{{ source_quick_costing.previous_revision.revision_label }}</a>{% else %}None{% endif %}</strong></article>
-	          <article><span>Latest Approved Revision</span><strong>{% if quick_latest_approved_revision %}<a href="{% url 'quick_costing_detail' quick_latest_approved_revision.pk %}">{{ quick_latest_approved_revision.revision_label }}</a>{% else %}None{% endif %}</strong>{% if quick_latest_approved_revision and quick_latest_approved_revision.pk != source_quick_costing.pk %}<small><a href="{% url 'quick_costing_detail' quick_latest_approved_revision.pk %}">Open Latest Version</a></small>{% endif %}</article>
-	        {% endif %}
-	        <article><span>Lead ID</span><strong>{% if order.lead %}{{ order.lead.lead_id }}{% else %}-{% endif %}</strong></article>
-        <article><span>Opportunity ID</span><strong>{% if order.opportunity %}{{ order.opportunity.opportunity_id }}{% else %}-{% endif %}</strong></article>
-        <article><span>Customer</span><strong>{{ order.client_name_snapshot|default:"-" }}</strong></article>
-        <article><span>Brand</span><strong>{{ order.brand_name_snapshot|default:"-" }}</strong></article>
-        <article><span>Product</span><strong>{{ order.product_name_snapshot|default:"-" }}</strong></article>
-        <article><span>Product type</span><strong>{{ order.product_type_snapshot|default:"-" }}</strong></article>
-        <article><span>Quantity</span><strong>{{ order.qty_total }}</strong></article>
-        <article><span>Currency</span><strong>{{ order.approved_currency }}</strong></article>
-        <article><span>Approved selling price</span><strong>{{ approved_selling_price_display }}</strong><small>Per piece</small></article>
-        <article><span>Approved total value</span><strong>{{ approved_total_value_display }}</strong></article>
-        {% for row in approved_costing_rows %}
-          <article><span>{{ row.label }}</span><strong>{{ row.value }}</strong></article>
-        {% endfor %}
-        <article><span>Delivery date</span><strong>{{ order.bulk_deadline|date:"M j, Y"|default:"Not scheduled" }}</strong></article>
-        <article><span>Production manager</span><strong>{% if order.assigned_production_manager %}{{ order.assigned_production_manager.get_full_name|default:order.assigned_production_manager.username }}{% else %}Not assigned{% endif %}</strong></article>
-        <article><span>Current production status</span><strong data-stage-operational-status="{{ operational_status }}">{{ operational_status_label }}</strong></article>
-        <article><span>Shipping status</span><strong>{% if latest_shipment %}{{ latest_shipment.get_status_display }}{% else %}Not started{% endif %}</strong></article>
-        <article><span>Notes</span><strong>{{ order.notes|default:"-" }}</strong></article>
-        <article><span>Locked at</span><strong>{{ order.approved_price_locked_at|date:"M j, Y H:i" }}</strong></article>
-        <article><span>Created by</span><strong>{% if order.created_by %}{{ order.created_by.get_full_name|default:order.created_by.username }}{% else %}System{% endif %}</strong></article>
-        <article><span>Created date</span><strong>{{ order.created_at|date:"M j, Y H:i" }}</strong></article>
-      </div>
-    </details>
-  {% endif %}
+{% if order.source_quotation_id or order.approved_price_locked_at %}{% if production_lazy %}{% include "crm/partials/production_section_loader.html" with section_key="source" section_title="Approved Quotation" %}{% else %}{% include "crm/partials/production_sections/source.html" %}{% endif %}{% endif %}
 
   <details class="production-panel production-raw-details">
     <summary>
@@ -364,172 +274,7 @@
     <main class="production-main-column">
       {% include "crm/partials/production_stages.html" %}
 
-      <article class="production-panel production-lines-panel">
-        <div class="production-panel-head">
-          <div>
-            <h2>Production Lines</h2>
-            <p>Style, color, size, and quantity for each production line.</p>
-          </div>
-          <div class="production-panel-actions">
-            <a href="{% url 'production_order_sheet_pdf' order.pk %}" class="production-btn production-btn--tiny production-btn--ghost">Order Sheet PDF</a>
-            <a href="{% url 'production_packing_list_pdf' order.pk %}" class="production-btn production-btn--tiny production-btn--ghost">Packing List PDF</a>
-          </div>
-        </div>
-
-        <details class="production-subdetails">
-          <summary>Product specifications and notes</summary>
-          <div class="production-info-grid">
-          <div>
-            <span>Style / product</span>
-            <strong>{% if product %}{{ product.name }}{% elif order.style_name %}{{ order.style_name }}{% else %}Not set{% endif %}</strong>
-          </div>
-          <div>
-            <span>Color details</span>
-            <strong>{{ order.color_info|default:"Not set" }}</strong>
-          </div>
-          <div>
-            <span>Order type</span>
-            <strong>{{ order.get_order_type_display }}</strong>
-          </div>
-          <div>
-            <span>Factory</span>
-            <strong>{{ order.get_factory_location_display|default:"Not set" }}</strong>
-          </div>
-          <div class="production-info-wide">
-            <span>Production notes</span>
-            <strong>{{ order.notes|default:"No production notes yet." }}</strong>
-          </div>
-          <div class="production-info-wide">
-            <span>AI / planning note</span>
-            <strong>{{ order.ai_note|default:"No AI note yet. Use AI help to generate a production summary." }}</strong>
-          </div>
-          </div>
-        </details>
-
-        {% if order_lines %}
-          <div class="production-lines">
-            {% for line in order_lines %}
-              <article class="production-line-card">
-                <div class="production-line-head">
-                  <h3>Product line {{ forloop.counter }}{% if line.style_name %}: {{ line.style_name }}{% endif %}</h3>
-                  {% if line.color_info %}<span>{{ line.color_info }}</span>{% endif %}
-                </div>
-                <div class="production-line-grid">
-                  <div>
-                    <span>Style name</span>
-                    <strong>{{ line.style_name|default:"Not set" }}</strong>
-                  </div>
-                  <div>
-                    <span>Color info</span>
-                    <strong>{{ line.color_info|default:"Not set" }}</strong>
-                  </div>
-                  <div>
-                    <span>Quantity</span>
-                    <strong>{{ line.quantity|default:line.size_total|default:"Not set" }}</strong>
-                  </div>
-                </div>
-                {% if line.size_total or line.size_notes or line.size_group_display %}
-                  <div class="production-size-breakdown">
-                    <div class="production-size-group">
-                      <span>Size Group</span>
-                      <strong>{{ line.size_group_display|default:"Unisex" }}</strong>
-                    </div>
-                    <div class="production-size-title">Size Breakdown</div>
-                    {% if line.size_items %}
-                      <div class="production-size-table" role="table" aria-label="Size breakdown for product line {{ forloop.counter }}">
-                        <div class="production-size-table-row production-size-table-head" role="row">
-                          <span role="columnheader">Size</span>
-                          <span role="columnheader">Quantity</span>
-                        </div>
-                        {% for item in line.size_items %}
-                          <div class="production-size-table-row" role="row">
-                            <span role="cell">{{ item.label }}</span>
-                            <strong role="cell">{{ item.qty }}</strong>
-                          </div>
-                        {% endfor %}
-                      </div>
-                    {% endif %}
-                    {% if line.size_total %}
-                      <div class="production-size-total">Line total {{ line.size_total }}</div>
-                    {% endif %}
-                    {% if line.size_notes %}
-                      <div class="production-size-notes">
-                        <span>Special sizing notes</span>
-                        <strong>{{ line.size_notes|linebreaksbr }}</strong>
-                      </div>
-                    {% endif %}
-                  </div>
-                {% endif %}
-                <details class="production-subdetails">
-                  <summary>Line specifications</summary>
-                  <div class="production-line-grid">
-                    <div class="production-line-wide">
-                      <span>Accessories and trims</span>
-                      <strong>{{ line.accessories_note|default:"Not set" }}</strong>
-                    </div>
-                    <div class="production-line-wide">
-                      <span>Packaging details</span>
-                      <strong>{{ line.packaging_note|default:"Not set" }}</strong>
-                    </div>
-                    <div class="production-line-wide">
-                      <span>Extra order notes</span>
-                      <strong>{{ line.extra_order_note|default:"Not set" }}</strong>
-                    </div>
-                  </div>
-                </details>
-              </article>
-            {% endfor %}
-          </div>
-        {% else %}
-          <div class="production-empty-inline">No order sheet line details set.</div>
-        {% endif %}
-
-        <details class="production-subdetails">
-          <summary>Linked material specifications</summary>
-          <div class="production-library-grid">
-          <div>
-            <span>Fabrics</span>
-            {% if order.fabrics.all %}
-              <div class="production-tag-group">
-                {% for f in order.fabrics.all %}<span>{{ f.fabric_code }} {{ f.name }}</span>{% endfor %}
-              </div>
-            {% else %}
-              <strong>No fabrics linked.</strong>
-            {% endif %}
-          </div>
-          <div>
-            <span>Accessories</span>
-            {% if order.accessories.all %}
-              <div class="production-tag-group">
-                {% for a in order.accessories.all %}<span>{{ a.accessory_code }} {{ a.name }}</span>{% endfor %}
-              </div>
-            {% else %}
-              <strong>No accessories linked.</strong>
-            {% endif %}
-          </div>
-          <div>
-            <span>Trims</span>
-            {% if order.trims.all %}
-              <div class="production-tag-group">
-                {% for t in order.trims.all %}<span>{{ t.trim_code }} {{ t.name }}</span>{% endfor %}
-              </div>
-            {% else %}
-              <strong>No trims linked.</strong>
-            {% endif %}
-          </div>
-          <div>
-            <span>Threads</span>
-            {% if order.threads.all %}
-              <div class="production-tag-group">
-                {% for t in order.threads.all %}<span>{{ t.thread_code }} {{ t.name }}</span>{% endfor %}
-              </div>
-            {% else %}
-              <strong>No threads linked.</strong>
-            {% endif %}
-          </div>
-          </div>
-        </details>
-      </article>
+{% if production_lazy %}{% include "crm/partials/production_section_loader.html" with section_key="order" section_title="Order Sheet & Product Details" %}{% else %}{% include "crm/partials/production_sections/order.html" %}{% endif %}
 
       <article class="production-panel production-daily-panel">
         <div class="production-panel-head">
@@ -537,7 +282,7 @@
             <h2>Daily Production Updates</h2>
             <p>Current pending work, next action, missing information, and QC reminders.</p>
           </div>
-          <a href="#production-files" class="production-btn production-btn--tiny production-btn--primary">Upload Documents</a>
+          <a href="#step5-section-files" class="production-btn production-btn--tiny production-btn--primary">Upload Documents</a>
         </div>
 
         <div class="production-action-grid">
@@ -547,7 +292,7 @@
           </article>
           <article>
             <span>Next action</span>
-            <strong>{% if shipments %}Review shipping updates{% elif attachments %}Confirm files and stage dates{% else %}Upload tech pack or approval files{% endif %}</strong>
+            <strong>{% if shipments %}Review shipping updates{% elif has_attachments %}Confirm files and stage dates{% else %}Upload tech pack or approval files{% endif %}</strong>
           </article>
           <article>
             <span>QC notes</span>
@@ -558,8 +303,8 @@
         <div class="production-checklist">
           <div class="{% if customer %}done{% else %}missing{% endif %}">Customer linked</div>
           <div class="{% if opportunity %}done{% else %}missing{% endif %}">Opportunity linked</div>
-          <div class="{% if order_lines %}done{% else %}missing{% endif %}">Order sheet details</div>
-          <div class="{% if attachments %}done{% else %}missing{% endif %}">Factory documents</div>
+          <div class="{% if has_order_lines %}done{% else %}missing{% endif %}">Order sheet details</div>
+          <div class="{% if has_attachments %}done{% else %}missing{% endif %}">Factory documents</div>
           <div class="{% if order.bulk_deadline %}done{% else %}missing{% endif %}">Target delivery date</div>
           <div class="{% if shipments %}done{% else %}missing{% endif %}">Shipping record</div>
         </div>
@@ -578,581 +323,23 @@
         </form>
       </article>
 
-      <article class="production-panel" id="production-materials">
-        <div class="production-panel-head">
-          <div>
-            <h2>Warehouse Material Allocation</h2>
-            <p>Reserve material for this order, then record actual consumption or damage as production moves.</p>
-          </div>
-          <a href="{% url 'inventory_list' %}" class="production-btn production-btn--tiny production-btn--ghost">Open Inventory</a>
-        </div>
+{% if production_lazy %}{% include "crm/partials/production_section_loader.html" with section_key="invoices" section_title="Invoices & Payments" %}{% else %}{% include "crm/partials/production_sections/invoices.html" %}{% endif %}
 
-        <div class="production-info-grid" aria-label="Fabric summary">
-          <div><span>Required Fabric</span><strong>{{ order.fabric_required_kg|default:"Not set" }} kg</strong></div>
-          <div><span>Received Fabric</span><strong>{{ order.fabric_received_kg|default:"Not set" }} kg</strong></div>
-          <div><span>Used Fabric</span><strong>{{ order.fabric_used_kg|default:"Not set" }} kg</strong></div>
-          <div><span>Warehouse Allocation</span><strong>{{ materials|length }} material line{{ materials|length|pluralize }}</strong></div>
-        </div>
+{% if production_lazy %}{% include "crm/partials/production_section_loader.html" with section_key="materials" section_title="Materials" %}{% else %}{% include "crm/partials/production_sections/materials.html" %}{% endif %}
 
-        <form method="post" class="production-material-form">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="add_material">
-          <label>
-            <span>Material</span>
-            <select name="inventory_item">
-              <option value="">Select inventory item</option>
-              {% if recommended_items %}
-                <optgroup label="Recommended for this order">
-                  {% for item in recommended_items %}
-                    <option value="{{ item.pk }}">{{ item.name }} / {{ item.quantity }} {{ item.unit_type }}</option>
-                  {% endfor %}
-                </optgroup>
-              {% endif %}
-              <optgroup label="All active inventory">
-                {% for item in inventory_items %}
-                  <option value="{{ item.pk }}">{{ item.get_material_group_display|default:item.get_category_display }} / {{ item.name }} / {{ item.quantity }} {{ item.unit_type }}</option>
-                {% endfor %}
-              </optgroup>
-            </select>
-          </label>
-          <label>
-            <span>Reserve quantity</span>
-            <input type="number" step="0.01" name="quantity" placeholder="Example 500">
-          </label>
-          <label class="production-material-wide">
-            <span>Reason / notes</span>
-            <input type="text" name="note" placeholder="Fleece for body panels, labels, poly bags">
-          </label>
-          <button type="submit" class="production-btn production-btn--primary">Reserve Material</button>
-        </form>
+{% if production_lazy %}{% include "crm/partials/production_section_loader.html" with section_key="files" section_title="Files & Photos" %}{% else %}{% include "crm/partials/production_sections/files.html" %}{% endif %}
 
-        {% if materials %}
-          <div class="production-material-list">
-            {% for line in materials %}
-              <article class="production-material-row">
-                <div>
-                  <strong>{{ line.inventory_item.name }}</strong>
-                  <span>
-                    Allocated {{ line.allocated_quantity|default:line.quantity|default:"0" }} {{ line.unit_type|default:line.inventory_item.unit_type }}
-                    / Used {{ line.consumed_quantity|default:"0" }}
-                    / Damaged {{ line.damaged_quantity|default:"0" }}
-                    / Remaining {{ line.remaining_quantity|default:"0" }}
-                  </span>
-                  {% if line.notes %}<small>{{ line.notes }}</small>{% endif %}
-                </div>
-                <div class="production-material-actions">
-                  <form method="post">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="consume_material">
-                    <input type="hidden" name="line_id" value="{{ line.pk }}">
-                    <input type="number" step="0.01" name="movement_quantity" placeholder="Used">
-                    <button type="submit" class="production-btn production-btn--tiny production-btn--ghost">Consume</button>
-                  </form>
-                  <form method="post">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="damage_material">
-                    <input type="hidden" name="line_id" value="{{ line.pk }}">
-                    <input type="number" step="0.01" name="movement_quantity" placeholder="Damaged">
-                    <button type="submit" class="production-btn production-btn--tiny production-btn--danger">Damage</button>
-                  </form>
-                  <form method="post">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="remove_material">
-                    <input type="hidden" name="line_id" value="{{ line.pk }}">
-                    <button type="submit" class="production-btn production-btn--tiny production-btn--ghost">Release</button>
-                  </form>
-                </div>
-              </article>
-            {% endfor %}
-          </div>
-        {% else %}
-          <div class="production-empty-inline">No warehouse materials reserved yet.</div>
-        {% endif %}
+{% if production_lazy %}{% include "crm/partials/production_section_loader.html" with section_key="shipping" section_title="Shipment History" %}{% else %}{% include "crm/partials/production_sections/shipping.html" %}{% endif %}
 
-        {% if material_movements %}
-          <details class="production-subdetails">
-            <summary>Recent warehouse movements</summary>
-            <div class="production-stage-table">
-              {% for move in material_movements %}
-                <div class="production-stage-row">
-                  <div>
-                    <strong>{{ move.inventory_item.name }}</strong>
-                    <span>{{ move.get_movement_type_display }}</span>
-                  </div>
-                  <div>
-                    <span>Quantity</span>
-                    <strong>{{ move.quantity }}</strong>
-                  </div>
-                  <div>
-                    <span>Time</span>
-                    <strong>{{ move.created_at|date:"Y-m-d H:i" }}</strong>
-                  </div>
-                  {% if move.reason %}<div class="production-stage-note">{{ move.reason }}</div>{% endif %}
-                </div>
-              {% endfor %}
-            </div>
-          </details>
-        {% endif %}
-      </article>
+{% if production_lazy %}{% include "crm/partials/production_section_loader.html" with section_key="workflow" section_title="Linked Workflow" %}{% else %}{% include "crm/partials/production_sections/workflow.html" %}{% endif %}
 
-      <article class="production-panel" id="production-files">
-        <div class="production-panel-head">
-          <div>
-            <h2>Attachments</h2>
-            <p>Photos, files, progress images, tech packs, and approval documents.</p>
-          </div>
-        </div>
+{% if can_view_lifecycle_profit %}{% if production_lazy %}{% include "crm/partials/production_section_loader.html" with section_key="costing" section_title="Detailed Costing" %}{% else %}{% include "crm/partials/production_sections/costing.html" %}{% endif %}
+{% endif %}
 
-        <form action="{% url 'production_attachment_add' order.pk %}" method="post" enctype="multipart/form-data" class="production-upload-form">
-          {% csrf_token %}
-          <label>
-            <span>File</span>
-            <input type="file" name="file">
-          </label>
-          <label>
-            <span>File name</span>
-            <input type="text" name="name" placeholder="Optional file name">
-          </label>
-          <button type="submit" class="production-btn production-btn--primary">Upload</button>
-        </form>
-
-        <div class="production-doc-links">
-          <a href="{% url 'production_order_sheet_pdf' order.pk %}" class="production-doc-link">Order sheet PDF</a>
-          <a href="{% url 'production_packing_list_pdf' order.pk %}" class="production-doc-link">Packing list PDF</a>
-          {% if can_view_lifecycle_profit and order.costing_header %}
-            <a href="{% url 'cost_sheet_detail' order.costing_header.pk %}" class="production-doc-link">Open costing #{{ order.costing_header.pk }}</a>
-          {% elif can_view_lifecycle_profit and cost_sheet_active %}
-            <span class="production-doc-static">Legacy cost sheet v{{ cost_sheet_active.version_number }}</span>
-          {% endif %}
-          {% for invoice in invoices %}
-            <a href="{% url 'invoice_view' invoice.pk %}" class="production-doc-link">Invoice {{ invoice.invoice_number }}</a>
-          {% endfor %}
-        </div>
-
-        <div class="production-file-list">
-          {% if attachments %}
-            {% for att in attachments %}
-              <div class="production-file-row">
-                <div>
-                  {% if att.file %}
-                    <a href="{{ att.file.url }}" target="_blank" rel="noopener">{{ att.name|default:att.file.name }}</a>
-                  {% else %}
-                    <strong>{{ att.name|default:"Attachment file missing" }}</strong>
-                  {% endif %}
-                  <span>{{ att.created_at|date:"M j, Y H:i" }}</span>
-                </div>
-                <form action="{% url 'production_attachment_delete' order.pk att.pk %}" method="post">
-                  {% csrf_token %}
-                  <button type="submit" class="production-btn production-btn--tiny production-btn--danger" onclick="return confirm('Delete this file?');">Delete</button>
-                </form>
-              </div>
-            {% endfor %}
-          {% else %}
-            <div class="production-empty-inline">No files added yet.</div>
-          {% endif %}
-        </div>
-      </article>
-
-      {% include "crm/partials/product_reference_images.html" %}
-      {% include "crm/partials/production_progress_photos.html" %}
-
-      <article class="production-panel">
-        <div class="production-panel-head">
-          <div>
-            <h2>Shipment Information</h2>
-            <p>Shipment status, tracking, carrier, delivery dates, and shipping actions.</p>
-          </div>
-          <div class="production-panel-actions">
-            <a href="{% url 'shipping_add_for_order' order.pk %}" class="production-btn production-btn--tiny production-btn--primary">Add Shipment</a>
-            <a href="{% url 'shipment_list' %}" class="production-btn production-btn--tiny production-btn--ghost">Shipping List</a>
-          </div>
-        </div>
-
-        <div class="production-shipment-focus {% if shipment_pending %}needs-action{% endif %}">
-          <div>
-            <span>Linked shipment</span>
-            {% if latest_shipment %}
-              <strong>{{ latest_shipment.get_status_display }}</strong>
-              <small>
-                {{ latest_shipment.get_carrier_display }}
-                {% if latest_shipment.tracking_number %} / {{ latest_shipment.tracking_number }}{% endif %}
-              </small>
-            {% else %}
-              <strong>{% if shipment_pending %}Ready to create{% else %}No shipment yet{% endif %}</strong>
-              <small>{% if shipment_pending %}Production is near shipping readiness.{% else %}Create when packing or shipping begins.{% endif %}</small>
-            {% endif %}
-          </div>
-          <div class="production-panel-actions">
-            {% if latest_shipment %}
-              <a href="{% url 'shipment_detail' latest_shipment.pk %}" class="production-btn production-btn--tiny production-btn--primary">Open Shipment</a>
-              <a href="{% url 'shipment_edit' latest_shipment.pk %}" class="production-btn production-btn--tiny production-btn--ghost">Update</a>
-            {% else %}
-              <a href="{% url 'shipping_add_for_order' order.pk %}" class="production-btn production-btn--tiny production-btn--primary">Create Shipment</a>
-            {% endif %}
-          </div>
-        </div>
-
-        {% if shipments %}
-          <div class="production-table-wrap">
-            <table class="production-mini-table">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Carrier</th>
-                  <th>Tracking</th>
-                  <th>Boxes</th>
-                  <th>Weight kg</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for s in shipments %}
-                  <tr>
-                    <td>{{ s.ship_date|date:"Y-m-d"|default:"-" }}</td>
-                    <td>{{ s.get_carrier_display }}</td>
-                    <td>
-                      {% if s.tracking_number %}
-                        {% if s.tracking_url %}
-                          <a href="{{ s.tracking_url }}" target="_blank" rel="noopener">{{ s.tracking_number }}</a>
-                        {% else %}
-                          {{ s.tracking_number }}
-                        {% endif %}
-                      {% else %}
-                        -
-                      {% endif %}
-                    </td>
-                    <td>{{ s.box_count|default:"-" }}</td>
-                    <td>{{ s.total_weight_kg|default:"-" }}</td>
-                    <td><span class="production-status-badge {{ s.status }}">{{ s.get_status_display }}</span></td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        {% else %}
-          <div class="production-empty-inline">No shipments yet.</div>
-        {% endif %}
-      </article>
-
-      <details class="production-panel production-raw-details">
-        <summary>
-          <span>Audit and Technical</span>
-          <small>Activity, history, legacy status, and technical metadata</small>
-        </summary>
-        {% include "crm/partials/workflow_quick_nav.html" %}
-        {% include "crm/partials/workflow_order_summary.html" %}
-        {% include "crm/partials/workflow_activity_timeline.html" %}
-        <div class="production-linked-list">
-          {% for item in record_audit_history %}
-            <span><strong>{{ item.get_action_type_display }}</strong>{% if item.field_name %} · {{ item.field_name|title }}{% endif %}<br><small>{% if item.actor %}{{ item.actor.get_full_name|default:item.actor.username }}{% else %}System{% endif %} · {{ item.created_at|date:"M j, Y g:i A" }}</small></span>
-          {% empty %}
-            <span>No audit changes recorded yet.</span>
-          {% endfor %}
-        </div>
-        <div class="production-info-grid">
-          <div><span>Legacy Status</span><strong>{{ order.get_status_display }}</strong></div>
-          <div><span>Created</span><strong>{{ order.created_at|date:"Y-m-d H:i" }}</strong></div>
-          <div><span>Updated</span><strong>{{ order.updated_at|date:"Y-m-d H:i" }}</strong></div>
-        </div>
-      </details>
-
-      {% if can_view_lifecycle_profit %}
-      <details class="production-panel production-raw-details">
-        <summary>
-          <span>Internal Costing</span>
-          <small>Costing and Actuals: fabric, material, production, variance, profit, and actual costs</small>
-        </summary>
-        <div class="production-panel-actions">
-          {% if order.costing_header %}
-            <a href="{% url 'cost_sheet_detail' order.costing_header.pk %}" class="production-btn production-btn--tiny production-btn--ghost">Open Costing</a>
-          {% endif %}
-        </div>
-
-        {% if order.costing_header %}
-          <div class="production-muted-block">Linked costing: COST-{{ order.costing_header.pk }} / {{ order.costing_header.get_status_display }}</div>
-        {% elif cost_sheet_active %}
-          <div class="production-muted-block">Linked cost sheet: v{{ cost_sheet_active.version_number }}</div>
-        {% else %}
-          <div class="production-muted-block">No active cost sheet linked yet.</div>
-        {% endif %}
-
-        {% if shipments %}
-          <div class="production-table-wrap">
-            <table class="production-mini-table">
-              <thead><tr><th>Shipment</th><th>Carrier</th><th>Cost BDT</th><th>Cost CAD</th></tr></thead>
-              <tbody>
-                {% for s in shipments %}
-                  <tr>
-                    <td>SHP-{{ s.pk }}</td>
-                    <td>{{ s.get_carrier_display }}</td>
-                    <td>{{ s.cost_bdt|default:"-" }}</td>
-                    <td>{{ s.cost_cad|default:"-" }}</td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-        {% endif %}
-
-        {% if lifecycle_profit and can_view_lifecycle_profit %}
-          <div class="production-variance" style="margin-bottom:16px;">
-            <h3>Automatic Profit Tracker</h3>
-            <p>
-              Invoice Total {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.invoice_total }}
-              - Sewing {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.sewing_cost }}
-              - Fabric {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.fabric_cost }}
-              - Print {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.print_cost }}
-              - Shipping {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.shipping_cost }}
-              - Trim {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.trim_cost }}
-              - Sampling {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.sampling_cost }}
-              = Net Profit {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.net_profit }}
-            </p>
-            <div class="production-table-wrap">
-              <table class="production-mini-table">
-                <thead>
-                  <tr>
-                    <th>Metric</th>
-                    <th>Financial amount</th>
-                    <th>Basis</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>Invoice Total</td>
-                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.invoice_total }}</td>
-                    <td>Linked invoice or quotation</td>
-                  </tr>
-                  <tr>
-                    <td>Sewing Cost</td>
-                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.sewing_cost }}</td>
-                    <td>Invoice internal sewing charge or costing labor</td>
-                  </tr>
-                  <tr>
-                    <td>Fabric Cost</td>
-                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.fabric_cost }}</td>
-                    <td>Approved costing fabric bucket</td>
-                  </tr>
-                  <tr>
-                    <td>Print Cost</td>
-                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.print_cost }}</td>
-                    <td>Print, process, embroidery, or wash costing rows</td>
-                  </tr>
-                  <tr>
-                    <td>Shipping</td>
-                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.shipping_cost }}</td>
-                    <td>Linked shipment internal cost</td>
-                  </tr>
-                  <tr>
-                    <td>Trim Cost</td>
-                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.trim_cost }}</td>
-                    <td>Approved costing trims bucket</td>
-                  </tr>
-                  <tr>
-                    <td>Sampling</td>
-                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.sampling_cost }}</td>
-                    <td>Sampling/development costing rows</td>
-                  </tr>
-                  <tr>
-                    <td>Commission</td>
-                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.commission_cost }}</td>
-                    <td>Approved costing commission</td>
-                  </tr>
-                  {% if lifecycle_profit.other_internal_cost %}
-                    <tr>
-                      <td>Other Internal Cost</td>
-                      <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.other_internal_cost }}</td>
-                      <td>Remaining internal cost not mapped above</td>
-                    </tr>
-                  {% endif %}
-                  {% if lifecycle_profit.actual_production_cost %}
-                    <tr>
-                      <td>Actual Production Cost</td>
-                      <td>{{ lifecycle_profit.display.actual_production_cost|finance_money:"BDT" }}</td>
-                      <td>{% if lifecycle_profit.can_use_actual_production %}Used as production cost basis{% else %}Recorded in BDT; not mixed into {{ lifecycle_profit.currency }} profit{% endif %}</td>
-                    </tr>
-                  {% endif %}
-                  <tr>
-                    <td>Net Profit</td>
-                    <td>{% if lifecycle_profit.is_comparable %}{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.net_profit }}{% else %}Not comparable{% endif %}</td>
-                    <td>{% if lifecycle_profit.is_comparable %}{{ lifecycle_profit.display.margin }}% margin{% else %}{{ lifecycle_profit.comparison_reason }}{% endif %}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            {% if lifecycle %}
-              <div class="production-muted-block">
-                Lifecycle:
-                <a href="{% url 'order_lifecycle_detail' lifecycle.pk %}">Open order lifecycle</a>
-              </div>
-            {% endif %}
-          </div>
-        {% endif %}
-
-        <form method="post" class="actual-grid production-actual-form">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="add_actual">
-          <label><span>Section</span>{{ actual_entry_form.section }}</label>
-          <label><span>Item</span>{{ actual_entry_form.item_name }}</label>
-          <label><span>UOM</span>{{ actual_entry_form.uom }}</label>
-          <label><span>Qty total</span>{{ actual_entry_form.actual_qty_total }}</label>
-          <label><span>Rate (BDT)</span>{{ actual_entry_form.actual_rate }}</label>
-          <label><span>Total cost (BDT)</span>{{ actual_entry_form.actual_total_cost }}</label>
-          <label class="production-actual-wide"><span>Notes</span>{{ actual_entry_form.notes }}</label>
-          <div class="production-actual-wide production-form-actions">
-            <button type="submit" class="production-btn production-btn--primary">Add Actual</button>
-          </div>
-        </form>
-
-        {% if actual_entries %}
-          <div class="production-actual-list">
-            {% for entry in actual_entries %}
-              <form method="post" class="actual-grid production-actual-row">
-                {% csrf_token %}
-                <input type="hidden" name="entry_id" value="{{ entry.id }}">
-                <input type="hidden" name="section" value="{{ entry.section }}">
-                <div><span>Section</span><strong>{{ entry.get_section_display }}</strong></div>
-                <label><span>Item</span><input type="text" name="item_name" value="{{ entry.item_name }}"></label>
-                <label><span>UOM</span><input type="text" name="uom" value="{{ entry.uom }}"></label>
-                <label><span>Qty</span><input type="number" step="0.0001" name="actual_qty_total" value="{{ entry.actual_qty_total }}"></label>
-                <label><span>Rate</span><input type="number" step="0.0001" name="actual_rate" value="{{ entry.actual_rate }}"></label>
-                <label><span>Total</span><input type="number" step="0.0001" name="actual_total_cost" value="{{ entry.actual_total_cost }}"></label>
-                <div class="production-row-actions">
-                  <button type="submit" name="action" value="update_actual" class="production-btn production-btn--tiny production-btn--ghost">Save</button>
-                  <button type="submit" name="action" value="delete_actual" class="production-btn production-btn--tiny production-btn--danger">Delete</button>
-                </div>
-              </form>
-            {% endfor %}
-          </div>
-        {% else %}
-          <div class="production-empty-inline">No actual costs yet.</div>
-        {% endif %}
-
-        {% if variance_report %}
-          <div class="production-variance">
-            <h3>Variance summary</h3>
-            <p>Quoted {{ variance_report.display.quoted_price_per_piece }} / Standard {{ variance_report.display.standard_cost_per_piece }} / Actual {{ variance_report.display.actual_cost_per_piece }}</p>
-            <p>Variance per piece {{ variance_report.display.variance_per_piece }} / Total variance {{ variance_report.display.total_variance }}</p>
-            <div class="production-table-wrap">
-              <table class="production-mini-table">
-                <thead>
-                  <tr>
-                    <th>Section</th>
-                    <th>Standard total</th>
-                    <th>Actual total</th>
-                    <th>Difference</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for row in variance_report.variance_rows %}
-                    <tr>
-                      <td>{{ row.section_label }}</td>
-                      <td>{{ row.display_standard_total }}</td>
-                      <td>{{ row.display_actual_total }}</td>
-                      <td>{{ row.display_difference }}</td>
-                    </tr>
-                  {% endfor %}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        {% endif %}
-      </details>
-      {% else %}
-      <details class="production-panel production-raw-details">
-        <summary><span>Internal Costing</span><small>Restricted Section</small></summary>
-        <div class="production-muted-block">You do not have permission to view this financial section.</div>
-      </details>
-      {% endif %}
-
-      <details class="production-panel production-raw-details">
-        <summary>
-          <span>Activity and Notes</span>
-          <small>Production updates, comments, and history</small>
-        </summary>
-
-        <div class="production-ops-timeline">
-          {% for item in production_activity %}
-            <article class="production-ops-timeline-item {{ item.tone }}">
-              <div>
-                <strong>{{ item.action }}</strong>
-                <span>{{ item.actor }} / {{ item.time|date:"M j, Y H:i" }}</span>
-              </div>
-              <small>{{ item.status }}</small>
-            </article>
-          {% empty %}
-            <div class="production-empty-inline">No production activity yet.</div>
-          {% endfor %}
-        </div>
-
-        <form method="post" enctype="multipart/form-data" class="production-note-form">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="add_comment">
-          <label>
-            <span>Internal note</span>
-            <textarea name="comment_text" rows="3" placeholder="Write a note about this production order" data-mention-input data-mention-url="{% url 'mention_suggestions' %}"></textarea>
-          </label>
-          <label>
-            <span>Attachment</span>
-            <input type="file" name="attachment">
-          </label>
-          <button type="submit" class="production-btn production-btn--primary">Save Note</button>
-        </form>
-
-        {% if comments %}
-          <div class="production-timeline">
-            {% for c in comments %}
-              <article class="production-timeline-item">
-                <div>
-                  {% include "crm/includes/chatter_identity.html" with c=c %}
-                  <span>{% if c.production %}Production{% elif c.opportunity %}Opportunity{% else %}Lead{% endif %}{% if c.is_ai %} / AI{% endif %}</span>
-                </div>
-                <p>{{ c.content|highlight_mentions|linebreaksbr }}</p>
-                {% if c.attachment %}
-                  <a href="{{ c.attachment.url }}" target="_blank" rel="noopener">Open attachment</a>
-                {% endif %}
-                <div class="production-timeline-actions">
-                  {% if c.production %}
-                    <a href="{% url 'production_detail' c.production.pk %}">Open production</a>
-                  {% elif c.opportunity %}
-                    <a href="{% url 'opportunity_detail' c.opportunity.pk %}">Open opportunity</a>
-                  {% elif c.lead %}
-                    <a href="{% url 'lead_detail' c.lead.pk %}">Open lead</a>
-                  {% endif %}
-                  <form method="post">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="toggle_pin_comment">
-                    <input type="hidden" name="comment_id" value="{{ c.id }}">
-                    <button type="submit" class="production-btn production-btn--tiny production-btn--ghost">{% if c.pinned %}Unpin{% else %}Pin{% endif %}</button>
-                  </form>
-                </div>
-              </article>
-            {% endfor %}
-          </div>
-        {% else %}
-          <div class="production-empty-inline">No activity notes yet.</div>
-        {% endif %}
-      </details>
+{% if production_lazy %}{% include "crm/partials/production_section_loader.html" with section_key="activity" section_title="Production Notes & History" %}{% else %}{% include "crm/partials/production_sections/activity.html" %}{% endif %}
     </main>
 
     <aside class="production-side-column">
-      <details class="production-panel production-raw-details">
-        <summary><span>Linked Records</span><small>Sales, customer, costing, and invoice context</small></summary>
-        <div class="production-linked-list">
-          {% if opportunity %}<a href="{% url 'opportunity_detail' opportunity.pk %}">Opportunity {{ opportunity.opportunity_id }}</a>{% endif %}
-          {% if customer %}<a href="{% url 'customer_detail' customer.pk %}">{{ customer.account_brand|default:customer.contact_name|default:"Customer" }}</a>{% endif %}
-          {% if lead %}<a href="{% url 'lead_detail' lead.pk %}">Lead {{ lead.lead_id|default:lead.pk }}</a>{% endif %}
-          {% if can_view_lifecycle_profit and order.costing_header %}
-            <a href="{% url 'cost_sheet_detail' order.costing_header.pk %}">Costing COST-{{ order.costing_header.pk }}</a>
-          {% elif can_view_lifecycle_profit and cost_sheet_active %}
-            <span>Legacy cost sheet v{{ cost_sheet_active.version_number }}</span>
-          {% endif %}
-          {% for invoice in invoices %}
-            <a href="{% url 'invoice_view' invoice.pk %}">Invoice {{ invoice.invoice_number }}</a>
-          {% empty %}
-            <span>No linked invoices.</span>
-          {% endfor %}
-        </div>
-      </details>
 
       <details class="production-panel production-raw-details">
         <summary><span>Delivery Focus</span><small>Timeline and shipping readiness</small></summary>
@@ -1167,47 +354,16 @@
           </div>
           <div>
             <span>Shipping records</span>
-            <strong>{{ shipments|length }}</strong>
+            <strong>{{ shipment_count }}</strong>
           </div>
         </div>
       </details>
 
-      {% if can_view_lifecycle_profit %}
-      <details class="production-panel production-raw-details">
-        <summary>
-          <span>Admin / Raw Details</span>
-          <small>Advanced production cost and internal fields</small>
-        </summary>
-        <div class="production-raw-grid">
-          <div><span>Purchase Order Number</span><strong>{{ order.purchase_order_number|default:"Not set" }}</strong></div>
-          <div><span>Internal Order ID</span><strong>{{ order.internal_order_id|default:"Not set" }}</strong></div>
-          <div><span>Created</span><strong>{{ order.created_at|date:"Y-m-d H:i" }}</strong></div>
-          <div><span>Updated</span><strong>{{ order.updated_at|date:"Y-m-d H:i" }}</strong></div>
-          <div><span>Fabric required kg</span><strong>{{ order.fabric_required_kg|default:"not set" }}</strong></div>
-          <div><span>Fabric received kg</span><strong>{{ order.fabric_received_kg|default:"not set" }}</strong></div>
-          <div><span>Fabric used kg</span><strong>{{ order.fabric_used_kg|default:"not set" }}</strong></div>
-          <div><span>Fabric cost per kg</span><strong>{{ order.fabric_cost_per_kg_bdt|default:"not set" }}</strong></div>
-          <div><span>Thread cost</span><strong>{{ order.material_thread_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Zipper cost</span><strong>{{ order.material_zipper_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Accessories cost</span><strong>{{ order.material_accessories_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Label cost</span><strong>{{ order.material_label_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Cutting cost</span><strong>{{ order.production_cutting_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Sewing cost</span><strong>{{ order.production_sewing_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Finishing cost</span><strong>{{ order.production_finishing_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Packing cost</span><strong>{{ order.production_packing_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Overhead cost</span><strong>{{ order.production_overhead_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Other work cost</span><strong>{{ order.production_other_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Remake needed</span><strong>{% if order.remake_required %}Yes{% else %}No{% endif %}</strong></div>
-          <div><span>Remake qty</span><strong>{{ order.remake_qty|default:"not set" }}</strong></div>
-          <div><span>Remake cost</span><strong>{{ order.remake_cost_bdt|default:"not set" }}</strong></div>
-          <div><span>Total actual cost</span><strong>{{ order.actual_total_cost_bdt|default:"not set" }}</strong></div>
-        </div>
-      </details>
-      {% endif %}
     </aside>
   </section>
 </div>
 
+<script src="{% static 'crm/production_sections.js' %}?v=step5-1" defer></script>
 <script src="{% static 'crm/production_stages.js' %}?v=production-stage-controls-1" defer></script>
 <script>
   document.addEventListener("DOMContentLoaded", function () {
@@ -1238,7 +394,9 @@
       total.value = (qtyNum * rateNum).toFixed(4);
     }
 
-    document.querySelectorAll("form.actual-grid").forEach(function (form) {
+    function bindActualForms(root) { root.querySelectorAll("form.actual-grid").forEach(function (form) {
+      if(form.dataset.actualBound) return;
+      form.dataset.actualBound = "true";
       var qty = form.querySelector('input[name="actual_qty_total"]');
       var rate = form.querySelector('input[name="actual_rate"]');
       if (!qty || !rate) return;
@@ -1248,13 +406,11 @@
       qty.addEventListener("input", recalc);
       rate.addEventListener("input", recalc);
       recalc();
-    });
+    }); }
+    bindActualForms(document);
+    document.addEventListener("production-section-loaded", function(event) { bindActualForms(event.detail.root); });
   });
 </script>
 
-<details class="production-panel production-raw-details">
-  <summary><span>Record History</span><small>Chronological audit timeline</small></summary>
-  {% record_timeline_panel "production" order.pk %}
-</details>
 {% endif %}
 {% endblock %}

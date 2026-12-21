@@ -1,0 +1,167 @@
+{% load static crm_people platform_tools crm_extras %}
+      <article class="production-panel production-lines-panel">
+        <div class="production-panel-head">
+          <div>
+            <h2>Production Lines</h2>
+            <p>Style, color, size, and quantity for each production line.</p>
+          </div>
+          <div class="production-panel-actions">
+            <a href="{% url 'production_order_sheet_pdf' order.pk %}" class="production-btn production-btn--tiny production-btn--ghost">Order Sheet PDF</a>
+            <a href="{% url 'production_packing_list_pdf' order.pk %}" class="production-btn production-btn--tiny production-btn--ghost">Packing List PDF</a>
+          </div>
+        </div>
+
+        <details {% if production_section_response %}open{% endif %} class="production-subdetails">
+          <summary>Product specifications and notes</summary>
+          <div class="production-info-grid">
+          <div>
+            <span>Style / product</span>
+            <strong>{% if product %}{{ product.name }}{% elif order.style_name %}{{ order.style_name }}{% else %}Not set{% endif %}</strong>
+          </div>
+          <div>
+            <span>Color details</span>
+            <strong>{{ order.color_info|default:"Not set" }}</strong>
+          </div>
+          <div>
+            <span>Order type</span>
+            <strong>{{ order.get_order_type_display }}</strong>
+          </div>
+          <div>
+            <span>Factory</span>
+            <strong>{{ order.get_factory_location_display|default:"Not set" }}</strong>
+          </div>
+          <div class="production-info-wide">
+            <span>Production notes</span>
+            <strong>{{ order.notes|default:"No production notes yet." }}</strong>
+          </div>
+          <div class="production-info-wide">
+            <span>AI / planning note</span>
+            <strong>{{ order.ai_note|default:"No AI note yet. Use AI help to generate a production summary." }}</strong>
+          </div>
+          </div>
+        </details>
+
+        {% if order_lines %}
+          <div class="production-lines">
+            {% for line in order_lines %}
+              <article class="production-line-card">
+                <div class="production-line-head">
+                  <h3>Product line {{ forloop.counter }}{% if line.style_name %}: {{ line.style_name }}{% endif %}</h3>
+                  {% if line.color_info %}<span>{{ line.color_info }}</span>{% endif %}
+                </div>
+                <div class="production-line-grid">
+                  <div>
+                    <span>Style name</span>
+                    <strong>{{ line.style_name|default:"Not set" }}</strong>
+                  </div>
+                  <div>
+                    <span>Color info</span>
+                    <strong>{{ line.color_info|default:"Not set" }}</strong>
+                  </div>
+                  <div>
+                    <span>Quantity</span>
+                    <strong>{{ line.quantity|default:line.size_total|default:"Not set" }}</strong>
+                  </div>
+                </div>
+                {% if line.size_total or line.size_notes or line.size_group_display %}
+                  <div class="production-size-breakdown">
+                    <div class="production-size-group">
+                      <span>Size Group</span>
+                      <strong>{{ line.size_group_display|default:"Unisex" }}</strong>
+                    </div>
+                    <div class="production-size-title">Size Breakdown</div>
+                    {% if line.size_items %}
+                      <div class="production-size-table" role="table" aria-label="Size breakdown for product line {{ forloop.counter }}">
+                        <div class="production-size-table-row production-size-table-head" role="row">
+                          <span role="columnheader">Size</span>
+                          <span role="columnheader">Quantity</span>
+                        </div>
+                        {% for item in line.size_items %}
+                          <div class="production-size-table-row" role="row">
+                            <span role="cell">{{ item.label }}</span>
+                            <strong role="cell">{{ item.qty }}</strong>
+                          </div>
+                        {% endfor %}
+                      </div>
+                    {% endif %}
+                    {% if line.size_total %}
+                      <div class="production-size-total">Line total {{ line.size_total }}</div>
+                    {% endif %}
+                    {% if line.size_notes %}
+                      <div class="production-size-notes">
+                        <span>Special sizing notes</span>
+                        <strong>{{ line.size_notes|linebreaksbr }}</strong>
+                      </div>
+                    {% endif %}
+                  </div>
+                {% endif %}
+                <details class="production-subdetails">
+                  <summary>Line specifications</summary>
+                  <div class="production-line-grid">
+                    <div class="production-line-wide">
+                      <span>Accessories and trims</span>
+                      <strong>{{ line.accessories_note|default:"Not set" }}</strong>
+                    </div>
+                    <div class="production-line-wide">
+                      <span>Packaging details</span>
+                      <strong>{{ line.packaging_note|default:"Not set" }}</strong>
+                    </div>
+                    <div class="production-line-wide">
+                      <span>Extra order notes</span>
+                      <strong>{{ line.extra_order_note|default:"Not set" }}</strong>
+                    </div>
+                  </div>
+                </details>
+              </article>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="production-empty-inline">No order sheet line details set.</div>
+        {% endif %}
+
+        <details class="production-subdetails">
+          <summary>Linked material specifications</summary>
+          <div class="production-library-grid">
+          <div>
+            <span>Fabrics</span>
+            {% if order.fabrics.all %}
+              <div class="production-tag-group">
+                {% for f in order.fabrics.all %}<span>{{ f.fabric_code }} {{ f.name }}</span>{% endfor %}
+              </div>
+            {% else %}
+              <strong>No fabrics linked.</strong>
+            {% endif %}
+          </div>
+          <div>
+            <span>Accessories</span>
+            {% if order.accessories.all %}
+              <div class="production-tag-group">
+                {% for a in order.accessories.all %}<span>{{ a.accessory_code }} {{ a.name }}</span>{% endfor %}
+              </div>
+            {% else %}
+              <strong>No accessories linked.</strong>
+            {% endif %}
+          </div>
+          <div>
+            <span>Trims</span>
+            {% if order.trims.all %}
+              <div class="production-tag-group">
+                {% for t in order.trims.all %}<span>{{ t.trim_code }} {{ t.name }}</span>{% endfor %}
+              </div>
+            {% else %}
+              <strong>No trims linked.</strong>
+            {% endif %}
+          </div>
+          <div>
+            <span>Threads</span>
+            {% if order.threads.all %}
+              <div class="production-tag-group">
+                {% for t in order.threads.all %}<span>{{ t.thread_code }} {{ t.name }}</span>{% endfor %}
+              </div>
+            {% else %}
+              <strong>No threads linked.</strong>
+            {% endif %}
+          </div>
+          </div>
+        </details>
+      </article>

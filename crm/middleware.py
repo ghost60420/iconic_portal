@@ -121,7 +121,7 @@ class ReadOnlyRoleMiddleware:
                 "customers_list", "invoice_payment_add", "lead_iconic_ai_brain_refresh",
                 "lead_iconic_ai_brain_email_draft", "ai_operations_assistant", "financial_exception_detail",
                 "finance_operations_center", "finance_operation_create", "invoice_add", "invoice_add_ca", "invoice_add_bd",
-                "main_dashboard", "ceo_dashboard",
+                "main_dashboard", "ceo_dashboard", "production_detail",
             }:
                 prepare_request_permissions(user)
         if user and getattr(user, "is_authenticated", False) and not user.is_superuser:

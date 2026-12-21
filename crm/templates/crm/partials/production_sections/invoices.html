@@ -1,0 +1,20 @@
+{% load static crm_people platform_tools crm_extras %}
+  {% include "crm/partials/production_invoice_payment_summary.html" %}
+      <details {% if production_section_response %}open{% endif %} class="production-panel production-raw-details">
+        <summary><span>Linked Records</span><small>Sales, customer, costing, and invoice context</small></summary>
+        <div class="production-linked-list">
+          {% if opportunity %}<a href="{% url 'opportunity_detail' opportunity.pk %}">Opportunity {{ opportunity.opportunity_id }}</a>{% endif %}
+          {% if customer %}<a href="{% url 'customer_detail' customer.pk %}">{{ customer.account_brand|default:customer.contact_name|default:"Customer" }}</a>{% endif %}
+          {% if lead %}<a href="{% url 'lead_detail' lead.pk %}">Lead {{ lead.lead_id|default:lead.pk }}</a>{% endif %}
+          {% if can_view_lifecycle_profit and order.costing_header %}
+            <a href="{% url 'cost_sheet_detail' order.costing_header.pk %}">Costing COST-{{ order.costing_header.pk }}</a>
+          {% elif can_view_lifecycle_profit and cost_sheet_active %}
+            <span>Legacy cost sheet v{{ cost_sheet_active.version_number }}</span>
+          {% endif %}
+          {% for invoice in invoices %}
+            <a href="{% url 'invoice_view' invoice.pk %}">Invoice {{ invoice.invoice_number }}</a>
+          {% empty %}
+            <span>No linked invoices.</span>
+          {% endfor %}
+        </div>
+      </details>

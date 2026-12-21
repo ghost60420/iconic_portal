@@ -1,0 +1,16 @@
+{% load static crm_people platform_tools crm_extras %}
+      <details {% if production_section_response %}open{% endif %} class="production-panel production-raw-details">
+        <summary>
+          <span>Linked Workflow</span>
+          <small>Related records and order metadata</small>
+        </summary>
+        {% include "crm/partials/workflow_quick_nav.html" %}
+        {% include "crm/partials/workflow_order_summary.html" %}
+        {% include "crm/partials/workflow_activity_timeline.html" %}
+        <p class="production-empty-inline">Review related records here. <a href="#step5-section-activity">Open production notes and audit history</a> for recorded changes.</p>
+        <div class="production-info-grid">
+          <div><span>Legacy Status</span><strong>{{ order.get_status_display }}</strong></div>
+          <div><span>Created</span><strong>{{ order.created_at|date:"Y-m-d H:i" }}</strong></div>
+          <div><span>Updated</span><strong>{{ order.updated_at|date:"Y-m-d H:i" }}</strong></div>
+        </div>
+      </details>

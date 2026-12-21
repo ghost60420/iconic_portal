@@ -281,7 +281,7 @@ def daily_action_cards(user):
         ("opportunities", "Opportunities", "Work your active sales pipeline.", "opportunities_list", (), opportunities),
         ("quotation", "Create Quotation", "Prepare pricing in the existing costing workflow.", "cost_sheet_create", (), costing and write),
         ("invoice", "Create Invoice", "Use an approved quotation or create an invoice.", "invoice_add" if can_manage_invoices(user) else "cost_sheet_list", (), write and (can_manage_invoices(user) or (costing and has_operations_role(user, "Sales", "Sales Manager")))),
-        ("payment", "Receive Money", "Choose an invoice in the Financial Center.", "finance_operations_center", (), write and can_submit_finance_operation(user, "CUSTOMER_PAYMENT")),
+        ("payment", "Customer Payment", "Choose an invoice to record a partial or full payment.", "finance_operation_create", ("customer-payment",), write and can_submit_finance_operation(user, "CUSTOMER_PAYMENT")),
         ("release", "Move to Production", "Open an opportunity and check its production readiness.", "opportunities_list", (), opportunities and write and can_release_production(user)),
         ("production", "Production Updates", "Review and update your permitted orders.", "production_list", (), can_access(user, "can_production")),
         ("shipping", "Shipping", "Review shipments and delivery updates.", "shipment_list", (), can_access(user, "can_shipping")),

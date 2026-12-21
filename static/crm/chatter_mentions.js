@@ -2,8 +2,10 @@
   "use strict";
 
   function enhance(textarea) {
+    if (textarea.dataset.mentionReady) return;
     const endpoint = textarea.dataset.mentionUrl;
     if (!endpoint) return;
+    textarea.dataset.mentionReady = "true";
     const host = textarea.parentElement;
     host.classList.add("mention-wrap");
     const menu = document.createElement("div");
@@ -109,4 +111,7 @@
   }
 
   document.querySelectorAll("textarea[data-mention-input]").forEach(enhance);
+  document.addEventListener("production-section-loaded", function (event) {
+    event.detail.root.querySelectorAll("textarea[data-mention-input]").forEach(enhance);
+  });
 })();

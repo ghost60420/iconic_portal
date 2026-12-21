@@ -9316,6 +9316,8 @@ def _production_library_context(order=None):
 
 
 def _production_inventory_context(order):
+    if hasattr(order, "_display_inventory_context"):
+        return order._display_inventory_context
     try:
         materials = list(order.materials.select_related("inventory_item"))
     except (AttributeError, OperationalError, ProgrammingError):
@@ -9981,7 +9983,22 @@ def production_detail(request, pk):
     from crm.services.restricted_production import is_restricted_production_user
     if is_restricted_production_user(request.user):
         from crm.services.restricted_production_views import restricted_production_detail
+        if request.method in {"GET", "HEAD"} and request.GET.get("production_panel"):
+            return HttpResponseForbidden("This production section is not available.")
         return restricted_production_detail(request, pk)
+    read_panel = request.GET.get("production_panel", "") if request.method in {"GET", "HEAD"} else None
+    panels = {"order": "Order Sheet & Product Details", "materials": "Materials", "files": "Files & Photos",
+              "shipping": "Shipment History", "invoices": "Invoices & Payments", "source": "Approved Quotation",
+              "finance": "Local Financial Summary", "costing": "Detailed Costing", "workflow": "Linked Workflow",
+              "activity": "Production Notes & History"}
+    if read_panel is not None and read_panel and read_panel not in panels:
+        return HttpResponseForbidden("Unknown production section.")
+    def load(*names):
+        return read_panel is None or read_panel in names
+    if read_panel == "costing" and not can_view_lifecycle_profit(request.user):
+        return HttpResponseForbidden("No access")
+    if read_panel == "finance" and not can_view_local_sewing_financials(request.user):
+        return HttpResponseForbidden("No access")
     detail_prefetches = [
         "fabrics",
         "accessories",
@@ -10034,8 +10051,21 @@ def production_detail(request, pk):
             )
         )
 
+    from django.contrib.contenttypes.models import ContentType
+    from django.db.models import Subquery
+    from crm.models import FavoriteRecord
+    from crm.services.platform_tools import remember_permitted_record
+    marks = {} if read_panel is None else {
+        "_record_content_type_id": Subquery(ContentType.objects.filter(app_label="crm", model="productionorder").values("pk")[:1]),
+        "_current_user_favorite": Exists(FavoriteRecord.objects.filter(user_id=request.user.pk,
+            content_type__app_label="crm", content_type__model="productionorder", object_id=OuterRef("pk"))),
+    }
+    if read_panel == "workflow":
+        from crm.services.workflow_visibility import workflow_relationship_annotations, workflow_display_annotations
+        marks.update(workflow_relationship_annotations("opportunity_id"))
+        marks.update(workflow_display_annotations("opportunity_id"))
     order = get_object_or_404(
-        scope_production_orders(ProductionOrder.objects.select_related(
+        scope_production_orders(ProductionOrder.objects.annotate(**marks).select_related(
             "customer",
             "product",
             "opportunity",
@@ -10046,7 +10076,9 @@ def production_detail(request, pk):
             "source_quick_costing__superseded_by",
             "source_quick_costing__revision_root",
             "assigned_production_manager",
-            "created_by",
+            "created_by", "archived_by", "cost_sheet_active", "costing_header",
+            "opportunity__customer", "lead__customer", "lead__assigned_to",
+            "cost_sheet_active__opportunity", "costing_header__smv",
         ), request.user),
         pk=pk,
     )
@@ -10055,7 +10087,15 @@ def production_detail(request, pk):
         or can_access_operations_module(request.user, "production")
     ):
         return HttpResponseForbidden("Production updates are not permitted for this role.")
-    prefetch_related_objects([order], *detail_prefetches)
+    if read_panel is None:
+        prefetch_related_objects([order], *detail_prefetches)
+    else:
+        _production_display_prefetch(order, detail_prefetches, read_panel, request.user)
+        remember_permitted_record(request, "production", order, is_favorite=order._current_user_favorite)
+        if read_panel:
+            # A fragment is part of the same visit, not another recent-record event.
+            request._crm_record_descriptor = ((request.user.pk, "production", str(order.pk)), None)
+
     can_add_lines = ProductionOrderLine is not None and hasattr(order, "lines")
     opportunity = _safe_related_attr(order, "opportunity")
     lead = _safe_related_attr(order, "lead")
@@ -10093,15 +10133,15 @@ def production_detail(request, pk):
     )
 
     # order lines for sheet details
-    order_lines = _production_order_lines(order)
+    order_lines = _production_order_lines(order) if load("order") else []
 
     # files
     try:
-        attachments = list(order.attachments.all())
+        attachments = list(order.attachments.all()) if load("files") else []
     except (OperationalError, ProgrammingError):
         attachments = []
     try:
-        progress_photos = list(order.progress_photos.all())
+        progress_photos = list(order.progress_photos.all()) if load("files") else []
     except (OperationalError, ProgrammingError):
         progress_photos = []
 
@@ -10128,12 +10168,14 @@ def production_detail(request, pk):
             or (order.bulk_deadline and order.bulk_deadline < today)
         )
     )
-    late_shipment = any(
-        s.ship_date
-        and s.ship_date < today
-        and s.status not in {"delivered", "cancelled"}
-        for s in shipments
-    )
+    late_shipment = getattr(order, "_display_late_shipment", None)
+    if late_shipment is None:
+        late_shipment = any(
+            s.ship_date
+            and s.ship_date < today
+            and s.status not in {"delivered", "cancelled"}
+            for s in shipments
+        )
     shipment_pending = (
         not shipments
         and operational_status in OPERATIONAL_ACTIVE_STATUSES
@@ -10158,7 +10200,7 @@ def production_detail(request, pk):
     source_quick_costing = getattr(order, "source_quick_costing", None)
     quick_latest_approved_revision = (
         source_quick_costing.latest_approved_revision()
-        if source_quick_costing
+        if source_quick_costing and load("source")
         else None
     )
     approved_costing_rows = [
@@ -10173,7 +10215,7 @@ def production_detail(request, pk):
     ]
 
     try:
-        inventory_context = _production_inventory_context(order)
+        inventory_context = _production_inventory_context(order) if load("materials") else {}
     except Exception:
         logger.exception("production_detail: failed to load inventory context for order %s", order.pk)
         inventory_context = {
@@ -10183,15 +10225,15 @@ def production_detail(request, pk):
             "inventory_items": [],
         }
     try:
-        comments = _chatter_for_production(order, request.user)
+        comments = _chatter_for_production(order, request.user) if load("activity") else []
     except Exception:
         logger.exception("production_detail: failed to load chatter for order %s", order.pk)
         comments = []
     can_view_profit = can_view_lifecycle_profit(request.user)
     can_view_local_financials = can_view_local_sewing_financials(request.user)
-    if can_view_profit:
+    if can_view_profit and load("costing"):
         try:
-            actual_entries = list(order.actual_cost_entries.all().order_by("section", "id"))
+            actual_entries = list(order.actual_cost_entries.all() if read_panel is not None else order.actual_cost_entries.all().order_by("section", "id"))
         except (AttributeError, OperationalError, ProgrammingError):
             actual_entries = []
     else:
@@ -10199,13 +10241,13 @@ def production_detail(request, pk):
     variance_report = None
     raw_cost_sheet_active = _safe_related_attr(order, "cost_sheet_active")
     cost_sheet_active = raw_cost_sheet_active if can_view_profit else None
-    if can_view_profit and cost_sheet_active:
+    if can_view_profit and cost_sheet_active and load("costing"):
         try:
             variance_report = build_variance_report(cost_sheet_active, order)
         except Exception:
             logger.exception("production_detail: failed to build variance report for order %s", order.pk)
             variance_report = None
-    invoices = list(order.invoices.all())
+    invoices = list(order.invoices.all()) if load("invoices", "costing", "workflow") else []
     can_record_customer_payment = can_submit_finance_operation(request.user, "CUSTOMER_PAYMENT")
     production_payment_rows = []
     for invoice in invoices:
@@ -10224,7 +10266,7 @@ def production_detail(request, pk):
     lifecycle = None
     lifecycle_profit = None
     try:
-        lifecycles = list(order.order_lifecycles.all())
+        lifecycles = list(order.order_lifecycles.all()) if load("costing", "workflow", "activity") else []
         lifecycle = lifecycles[0] if lifecycles else None
         if lifecycle is None:
             invoice = latest_invoice
@@ -10237,20 +10279,26 @@ def production_detail(request, pk):
                 invoice=invoice,
                 production_order=order,
             )
-        if can_view_profit:
+        if read_panel == "costing":
+            from crm.services.workflow_visibility import prepare_workflow_lifecycle
+            prepare_workflow_lifecycle(lifecycle)
+            lifecycle._bdt_per_cad_rate = order._display_lifecycle_rate
+            if lifecycle.production_order_id == order.pk:
+                lifecycle.production_order = order
+        if can_view_profit and load("costing"):
             lifecycle_profit = build_lifecycle_profit_breakdown(lifecycle)
     except Exception:
         logger.exception("production_detail: failed to build lifecycle profit for order %s", order.pk)
         lifecycle_profit = None
-    actual_entry_form = ActualCostEntryForm() if can_view_profit else None
+    actual_entry_form = ActualCostEntryForm() if can_view_profit and load("costing") else None
     production_activity = _production_activity_timeline(
         order,
         stages,
         shipments,
         lifecycle if getattr(lifecycle, "pk", None) else None,
         comments,
-    )
-    reference_images = list(reference_images_for_production(order))
+    ) if load("activity") else []
+    reference_images = list(reference_images_for_production(order, images=getattr(order, "_display_reference_images", None)))
     primary_reference_image = reference_images[0] if reference_images else None
     progress_photos_by_stage = defaultdict(list)
     for photo in progress_photos:
@@ -10273,7 +10321,8 @@ def production_detail(request, pk):
         production_order=order,
         shipment=latest_shipment,
         lifecycle=lifecycle if getattr(lifecycle, "pk", None) else None,
-    )
+        lifecycle_resolved=read_panel is not None,
+    ) if load("workflow") else {}
 
     if request.method == "POST":
         action = (request.POST.get("action") or "").strip()
@@ -10487,6 +10536,9 @@ def production_detail(request, pk):
             return redirect("production_detail", pk=pk)
 
     context = {
+        "production_lazy": read_panel is not None,
+        "production_panel": read_panel,
+        "production_section_response": bool(read_panel),
         "order": order,
         "stages": stages,
         "percent_done": percent_done,
@@ -10503,6 +10555,9 @@ def production_detail(request, pk):
         "production_activity": production_activity,
         "order_lines": order_lines,
         "attachments": attachments,
+        "has_order_lines": bool(order_lines) if read_panel is None else order._display_has_lines,
+        "has_attachments": bool(attachments) if read_panel is None else order._display_has_attachments,
+        "shipment_count": len(shipments) if read_panel is None else order._display_shipment_count,
         "invoices": invoices,
         "production_payment_rows": production_payment_rows,
         "progress_photo_stage_choices": ProductionProgressPhoto.STAGE_CHOICES,
@@ -10532,7 +10587,7 @@ def production_detail(request, pk):
             CRMAuditLog.objects.filter(module="production", record_id=str(order.pk))
             .select_related("actor")
             .order_by("-created_at", "-id")[:12]
-        ),
+        ) if load("activity") else [],
         **inventory_context,
         "cost_sheet_active": cost_sheet_active,
         "actual_entries": actual_entries,
@@ -10547,12 +10602,163 @@ def production_detail(request, pk):
         "local_sewing": local_sewing,
         "can_add_lines": can_add_lines,
         "can_archive_records": _can_archive_workflow_record(request.user),
-        "production_can_hard_delete": not _production_linked_record_labels(order),
+        "production_can_hard_delete": not (_production_linked_record_labels(order) if read_panel is None else order._display_linked_records),
         "production_lifecycle_banner": _production_lifecycle_banner(shipments),
         **workflow_visibility,
     }
 
+    if read_panel:
+        from django.middleware.csrf import get_token
+        from django.template.loader import render_to_string
+        # Partial responses need the existing forms' CSRF token, not header menus.
+        context.update(request=request, user=request.user, csrf_token=get_token(request))
+        if read_panel == "activity":
+            request._crm_record_timeline = ("production", str(order.pk), context["record_audit_history"])
+        return HttpResponse(render_to_string("crm/partials/production_sections/" + read_panel + ".html", context))
     return render(request, "crm/production_detail.html", context)
+
+
+def _production_display_prefetch(order, prefetches, panel, user):
+    """Reuse Step 4's ORM display batching for one authorized order request.
+
+    Only requested sections are loaded. No permission or result is cached across
+    requests, and the existing POST preparation retains its original prefetches.
+    """
+    import json
+    from django.db import connection
+    from django.db.models import Case, When, Value, Window, F, Subquery
+    from django.db.models.functions import RowNumber
+    from crm.models import ProductReferenceImage, CostLineItem, CostingLineItem, ExchangeRate
+    from crm.services.product_reference_images import MAX_REFERENCE_IMAGES
+    from crm.services.workflow_visibility import workflow_lifecycle_annotations
+    from crm.services.platform_tools import display_rows_subquery, display_rows
+
+    allowed = {"stages", "shipments"}
+    if panel in {"order", "materials"}:
+        allowed.update({"fabrics", "accessories", "trims", "threads", "lines"})
+    if panel == "files":
+        allowed.update({"attachments", "progress_photos"})
+    if panel in {"invoices", "costing", "workflow"}:
+        allowed.add("invoices")
+    if panel in {"costing", "workflow", "activity"}:
+        allowed.add("order_lifecycles")
+    querysets = {}
+    for item in prefetches:
+        name = item if isinstance(item, str) else item.prefetch_through
+        if name not in allowed:
+            continue
+        manager = getattr(order, name)
+        queryset = manager.all()
+        if not isinstance(item, str):
+            queryset = manager._apply_rel_filters(item.queryset)
+        if name == "shipments" and panel not in {"shipping", "activity"}:
+            # One representative per status/type retains all status signals,
+            # the latest shipment and delivery banner without loading history.
+            queryset = queryset.annotate(_display_rank=Window(RowNumber(),
+                partition_by=[F("status"), F("shipment_type")],
+                order_by=[F("ship_date").desc(), F("created_at").desc()])).filter(_display_rank=1)
+        if name == "order_lifecycles":
+            queryset = queryset.select_related("costing__smv", "quotation__smv", "invoice__quick_costing").annotate(
+                **workflow_lifecycle_annotations(actuals=panel == "costing"))[:1]
+        if name == "invoices":
+            queryset = queryset.select_related("quick_costing", "costing_header__smv")
+        querysets[name] = queryset
+    image_filter = Q(production_order_id=order.pk)
+    if order.opportunity_id:
+        image_filter |= Q(opportunity_id=order.opportunity_id)
+    if order.lead_id:
+        image_filter |= Q(lead_id=order.lead_id)
+    ranks = []
+    if order.opportunity_id:
+        ranks.append(When(opportunity_id=order.opportunity_id, then=Value(0)))
+    if order.lead_id:
+        ranks.append(When(lead_id=order.lead_id, then=Value(1)))
+    querysets["reference_images"] = ProductReferenceImage.objects.filter(image_filter).select_related(
+        "uploaded_by", "lead", "opportunity", "production_order").annotate(
+            _display_source_rank=Case(*ranks, default=Value(2))).order_by(
+                "_display_source_rank", "slot", "uploaded_at", "id")[:MAX_REFERENCE_IMAGES]
+    if panel == "costing":
+        querysets["actual_cost_entries"] = order.actual_cost_entries.order_by("section", "id")
+        querysets["sheet_lines"] = CostLineItem.objects.filter(cost_sheet_id=order.cost_sheet_active_id)
+        querysets["costing_lines"] = CostingLineItem.objects.filter(costing_id=order.costing_header_id)
+        querysets["lifecycle_rate"] = ExchangeRate.objects.order_by("-updated_at", "-id")[:1]
+    if panel == "materials":
+        querysets["materials"] = order.materials.select_related("inventory_item")
+        querysets["inventory_items"] = InventoryItem.objects.filter(is_active=True).order_by("material_group", "category", "name")
+        querysets["recommended_items"] = InventoryItem.objects.filter(
+            Q(fabric__in=order.fabrics.all()) | Q(accessory__in=order.accessories.all()) |
+            Q(trim__in=order.trims.all()) | Q(thread_option__in=order.threads.all())).distinct()
+        querysets["material_movements"] = InventoryMovement.objects.filter(production_order=order).select_related(
+            "inventory_item", "created_by").order_by("-created_at", "-id")[:20]
+    if panel == "workflow" and order.costing_header_id:
+        querysets["costing_invoice"] = Invoice.objects.filter(costing_header_id=order.costing_header_id).select_related(
+            "order", "order__product", "customer").order_by("-created_at", "-id")[:1]
+    # Reuse one order-scoped existence read instead of four deletion lookups.
+    links = ProductionOrder.objects.filter(pk=order.pk).annotate(
+        has_shipments=Exists(Shipment.objects.filter(order_id=OuterRef("pk"))),
+        has_materials=Exists(ProductionOrderMaterial.objects.filter(order_id=OuterRef("pk"))),
+        has_invoices=Exists(Invoice.objects.filter(order_id=OuterRef("pk"))),
+        has_accounting=Exists(AccountingEntry.objects.filter(production_order_id=OuterRef("pk"))),
+        late_shipment=Exists(Shipment.objects.filter(order_id=OuterRef("pk"), ship_date__lt=timezone.localdate()).exclude(status__in=["delivered", "cancelled"])),
+        shipment_count=Subquery(Shipment.objects.filter(order_id=OuterRef("pk")).order_by().values("order_id").annotate(total=Count("pk")).values("total")),
+        has_lines=Exists(ProductionOrderLine.objects.filter(order_id=OuterRef("pk"))),
+        has_attachments=Exists(ProductionOrderAttachment.objects.filter(order_id=OuterRef("pk"))),
+    ).values("has_shipments", "has_materials", "has_invoices", "has_accounting", "late_shipment", "has_lines", "has_attachments", "shipment_count")
+    compiler = ProductionOrder.objects.all().query.get_compiler(connection=connection)
+    fragments, params = [], []
+    for queryset in querysets.values():
+        sql, arguments = compiler.compile(display_rows_subquery(queryset))
+        fragments.append(sql); params.extend(arguments)
+    sql, arguments = compiler.compile(display_rows_subquery(links, values=list(links.query.selected)))
+    fragments.append(sql); params.extend(arguments)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT " + ", ".join(fragments), params)
+        payloads = cursor.fetchone()
+    order._prefetched_objects_cache = {}
+    auxiliary = {}
+    for (name, queryset), payload in zip(querysets.items(), payloads):
+        queryset._result_cache = display_rows(json.loads(payload), queryset.model,
+            annotations=queryset.query.annotations)
+        queryset._prefetch_done = True
+        if name == "reference_images":
+            order._display_reference_images = queryset._result_cache
+        elif name in {"sheet_lines", "costing_lines", "lifecycle_rate", "inventory_items", "recommended_items", "material_movements", "costing_invoice"}:
+            auxiliary[name] = queryset._result_cache
+        else:
+            order._prefetched_objects_cache[name] = queryset
+    flags = json.loads(payloads[-1])["rows"][0]
+    order._display_linked_records = any(flags[:4])
+    order._display_late_shipment = bool(flags[4])
+    order._display_has_lines = bool(flags[5])
+    order._display_has_attachments = bool(flags[6])
+    order._display_shipment_count = flags[7] or 0
+    if panel == "costing":
+        if order.cost_sheet_active:
+            order.cost_sheet_active._prefetched_objects_cache = {"line_items": auxiliary["sheet_lines"]}
+        if order.costing_header:
+            order.costing_header._prefetched_objects_cache = {"line_items": auxiliary["costing_lines"]}
+            order.costing_header._display_costing_inputs = True
+        order._display_lifecycle_rate = auxiliary["lifecycle_rate"][0].cad_to_bdt if auxiliary["lifecycle_rate"] else Decimal("0")
+    if panel == "materials":
+        order._display_inventory_context = {**auxiliary, "materials": list(order.materials.all()),
+            "recommended_ids": [str(item.pk) for item in auxiliary["recommended_items"]]}
+    if panel == "workflow":
+        from crm.services.workflow_visibility import attach_workflow_display, workflow_relationship_annotations, prepare_workflow_lifecycle
+        for name, payload in zip(querysets, payloads):
+            if name in {"shipments", "invoices"}:
+                setattr(order, "_workflow_" + ("shipment" if name == "shipments" else "invoice"), json.loads(payload))
+            if name == "costing_invoice":
+                order.costing_header._workflow_invoice = json.loads(payload)
+        opportunities = [order.opportunity]
+        for lifecycle in order.order_lifecycles.all():
+            prepare_workflow_lifecycle(lifecycle)
+            opportunities.append(lifecycle.opportunity)
+        for opportunity in opportunities:
+            if opportunity and opportunity.pk == order.opportunity_id:
+                opportunity._display_relationship_summary = {key: getattr(order, key) for key in workflow_relationship_annotations()}
+                attach_workflow_display(order, opportunity)
+
+
 
 
 @require_POST

@@ -280,6 +280,11 @@ class ProductionOrderFromQuotationTests(TestCase):
         response = self.client.get(reverse("production_detail", args=[order.pk]))
 
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-production-section="source"')
+        self.assertContains(response, "Production Manager")
+        self.assertContains(response, "Not Started")
+        response = self.client.get(reverse("production_detail", args=[order.pk]), {"production_panel": "source"})
+        self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Approved Quotation Snapshot")
         self.assertContains(response, "Production Order Source of Truth")
         self.assertContains(response, "Client Buyer")
@@ -289,7 +294,7 @@ class ProductionOrderFromQuotationTests(TestCase):
         self.assertContains(response, "CAD $25.00")
         self.assertContains(response, "CAD $2,500.00")
         self.assertContains(response, "Price locked")
-        self.assertContains(response, "Production Manager")
+        self.assertContains(response, "Production manager")
         self.assertContains(response, "Not Started")
         self.assertContains(response, "Shipping status")
         self.assertContains(response, "Created date")
@@ -322,6 +327,7 @@ class ProductionOrderFromQuotationTests(TestCase):
             )
         request = RequestFactory().get("/production/")
         request.user = self.ceo
+        request.session = {}  # Existing header view preference, normally supplied by middleware.
 
         with CaptureQueriesContext(connection) as captured:
             response = production_list(request)

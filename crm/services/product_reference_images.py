@@ -252,7 +252,7 @@ def reference_images_for_opportunity(opportunity):
     )
 
 
-def reference_images_for_production(production_order):
+def reference_images_for_production(production_order, *, images=None):
     if not production_order:
         return []
 
@@ -280,11 +280,12 @@ def reference_images_for_production(production_order):
             return 2
         return 3
 
-    images = list(
-        ProductReferenceImage.objects.filter(filters)
-        .select_related("uploaded_by", "lead", "opportunity", "production_order")
-        .distinct()
-    )
+    if images is None:
+        images = list(
+            ProductReferenceImage.objects.filter(filters)
+            .select_related("uploaded_by", "lead", "opportunity", "production_order")
+            .distinct()
+        )
     images.sort(
         key=lambda image: (
             source_rank(image),

@@ -1,0 +1,43 @@
+{% load static crm_people platform_tools crm_extras %}
+  {% if order.source_quotation_id or order.approved_price_locked_at %}
+    <details {% if production_section_response %}open{% endif %} class="production-panel production-raw-details" aria-label="Production order source quotation">
+      <summary>
+        <span>Source Quotation</span>
+        <small>Production Order Source of Truth: Approved Quotation Snapshot, read only</small>
+      </summary>
+      <div class="production-muted-block"><span class="production-status-badge approved">Price locked</span></div>
+
+      <div class="production-approved-grid">
+	        <article><span>Purchase Order Number</span><strong>{{ order.purchase_order_number }}</strong></article>
+	        <article><span>Quotation ID</span><strong>{% if order.source_quotation_id %}<a href="{% url 'cost_sheet_client_quotation' order.source_quotation_id %}">{{ order.quotation_number_snapshot }}</a>{% else %}{{ order.quotation_number_snapshot|default:"-" }}{% endif %}</strong></article>
+		        {% if source_quick_costing %}
+		          <article><span>Quick Costing</span><strong><a href="{% url 'quick_costing_detail' source_quick_costing.pk %}">QC-{{ source_quick_costing.pk }}</a></strong></article>
+		          <article><span>Status</span><strong><span class="production-status-badge quick-{{ source_quick_costing.status }}">{{ source_quick_costing.get_status_display }}</span></strong></article>
+		          <article><span>Current Revision</span><strong>{{ source_quick_costing.revision_label }}</strong></article>
+	          <article><span>Previous Revision</span><strong>{% if source_quick_costing.previous_revision %}<a href="{% url 'quick_costing_detail' source_quick_costing.previous_revision.pk %}">{{ source_quick_costing.previous_revision.revision_label }}</a>{% else %}None{% endif %}</strong></article>
+	          <article><span>Latest Approved Revision</span><strong>{% if quick_latest_approved_revision %}<a href="{% url 'quick_costing_detail' quick_latest_approved_revision.pk %}">{{ quick_latest_approved_revision.revision_label }}</a>{% else %}None{% endif %}</strong>{% if quick_latest_approved_revision and quick_latest_approved_revision.pk != source_quick_costing.pk %}<small><a href="{% url 'quick_costing_detail' quick_latest_approved_revision.pk %}">Open Latest Version</a></small>{% endif %}</article>
+	        {% endif %}
+	        <article><span>Lead ID</span><strong>{% if order.lead %}{{ order.lead.lead_id }}{% else %}-{% endif %}</strong></article>
+        <article><span>Opportunity ID</span><strong>{% if order.opportunity %}{{ order.opportunity.opportunity_id }}{% else %}-{% endif %}</strong></article>
+        <article><span>Customer</span><strong>{{ order.client_name_snapshot|default:"-" }}</strong></article>
+        <article><span>Brand</span><strong>{{ order.brand_name_snapshot|default:"-" }}</strong></article>
+        <article><span>Product</span><strong>{{ order.product_name_snapshot|default:"-" }}</strong></article>
+        <article><span>Product type</span><strong>{{ order.product_type_snapshot|default:"-" }}</strong></article>
+        <article><span>Quantity</span><strong>{{ order.qty_total }}</strong></article>
+        <article><span>Currency</span><strong>{{ order.approved_currency }}</strong></article>
+        <article><span>Approved selling price</span><strong>{{ approved_selling_price_display }}</strong><small>Per piece</small></article>
+        <article><span>Approved total value</span><strong>{{ approved_total_value_display }}</strong></article>
+        {% for row in approved_costing_rows %}
+          <article><span>{{ row.label }}</span><strong>{{ row.value }}</strong></article>
+        {% endfor %}
+        <article><span>Delivery date</span><strong>{{ order.bulk_deadline|date:"M j, Y"|default:"Not scheduled" }}</strong></article>
+        <article><span>Production manager</span><strong>{% if order.assigned_production_manager %}{{ order.assigned_production_manager.get_full_name|default:order.assigned_production_manager.username }}{% else %}Not assigned{% endif %}</strong></article>
+        <article><span>Current production status</span><strong data-stage-operational-status="{{ operational_status }}">{{ operational_status_label }}</strong></article>
+        <article><span>Shipping status</span><strong>{% if latest_shipment %}{{ latest_shipment.get_status_display }}{% else %}Not started{% endif %}</strong></article>
+        <article><span>Notes</span><strong>{{ order.notes|default:"-" }}</strong></article>
+        <article><span>Locked at</span><strong>{{ order.approved_price_locked_at|date:"M j, Y H:i" }}</strong></article>
+        <article><span>Created by</span><strong>{% if order.created_by %}{{ order.created_by.get_full_name|default:order.created_by.username }}{% else %}System{% endif %}</strong></article>
+        <article><span>Created date</span><strong>{{ order.created_at|date:"M j, Y H:i" }}</strong></article>
+      </div>
+    </details>
+  {% endif %}

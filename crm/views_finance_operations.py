@@ -353,7 +353,6 @@ def finance_operations_center(request):
     from decimal import Decimal
     from django.db.models import F, Sum
     from crm.services.financial_permissions import can_view_financial_core, scope_bank_accounts_for_user
-    from crm.services.invoice_state import can_manage_invoices
 
     locked_side = _requested_side(request)
     scoped = _operations_for_side(scope_finance_operations_for_user(FinanceOperation.objects.all(), request.user), locked_side)
@@ -392,21 +391,19 @@ def finance_operations_center(request):
         value = reverse(name, args=args)
         return value + ("?side=" + locked_side if locked_side else "")
     actions = [
-        ("receive", "Receive Money", "wallet", "Record a customer payment against an invoice.", "Choose invoice", url("finance_operation_create", "customer-payment"), can_submit_finance_operation(request.user, FinanceOperation.TYPE_CUSTOMER_PAYMENT)),
-        ("invoice", "Create Invoice", "file-plus-2", "Create an invoice or use an approved quotation.", "Create invoice", url("invoice_add"), can_manage_invoices(request.user)),
-        ("expense", "Pay Expenses", "receipt", "Record business costs and submit them for approval.", "Record expense", url("finance_operation_create", "expense"), can_submit_finance_operation(request.user, FinanceOperation.TYPE_COMPANY_EXPENSE)),
+        ("receive", "Customer Payment", "wallet", "Record a partial or full payment against a customer invoice.", "Choose invoice", url("finance_operation_create", "customer-payment"), can_submit_finance_operation(request.user, FinanceOperation.TYPE_CUSTOMER_PAYMENT)),
+        ("supplier", "Supplier Payment", "send", "Record money paid against an existing supplier bill.", "Record payment", url("finance_operation_create", "supplier-payment"), can_submit_finance_operation(request.user, FinanceOperation.TYPE_SUPPLIER_PAYMENT)),
+        ("expense", "Business Expense", "receipt", "Record business costs and submit them for approval.", "Record expense", url("finance_operation_create", "expense"), can_submit_finance_operation(request.user, FinanceOperation.TYPE_COMPANY_EXPENSE)),
         ("bank", "Bank & Cash", "landmark", "Review account readiness and bank or cash transactions.", "Review accounts", "#bank-cash", can_bank),
-        ("factory", "Send Money to Factory", "send", "Review Canada-to-Bangladesh funding and receipt status.", "Review funding", "#factory-funding", can_transfer),
-        ("approvals", "Approvals", "list-checks", "Review evidence and authorize eligible transactions.", "Review approvals", url("finance_approval_center"), can_view_finance_approval_center(request.user)),
+        ("payroll", "Payroll", "users", "Record payroll costs through the existing approval workflow.", "Record payroll", url("finance_operation_create", "payroll"), can_submit_finance_operation(request.user, FinanceOperation.TYPE_PAYROLL)),
+        ("approvals", "Pending Approvals", "list-checks", "Review evidence and authorize eligible transactions.", "Review approvals", url("finance_approval_center"), can_view_finance_approval_center(request.user)),
         ("reports", "Financial Reports", "chart-no-axes-combined", "Open existing reports with country and currency filters.", "View reports", "#financial-reports", can_reports),
-        ("advanced", "Advanced Accounting", "settings-2", "Access ledgers, setup and less frequent workflows.", "Open accounting tools", "#finance-advanced", _can_use_finance_advanced(request.user)),
+        ("outstanding", "Outstanding Customer Balance", "file-clock", "Review unpaid invoices and their age by country and currency.", "View receivables", url("financial_core_ar_aging"), can_reports),
     ]
     primary_actions = [dict(key=k, title=t, icon=i, description=d, button=b, url=u) for k,t,i,d,b,u,allowed in actions if allowed]
     for card in primary_actions:
         if card["key"] == "bank" and not getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False):
             card["notice"] = "Activation pending"
-        if card["key"] == "factory" and not getattr(settings, "FINANCIAL_INTERCOMPANY_ADVANCES_ENABLED", False):
-            card["notice"] = "Posting inactive"
     bank_states = []
     if can_bank and locked_side in ("", "CA") and "CA" in accessible_financial_sides(request.user):
         rows = scope_bank_accounts_for_user(CashBankAccount.objects.filter(gl_account__system_key__in=("RBC_BANK", "SCOTIABANK_BANK")), request.user).values("gl_account__system_key", "gl_account__code", "gl_account__account_type", "gl_account__subtype", "gl_account__is_active", "is_active", "side", "currency", "kind")
@@ -420,7 +417,7 @@ def finance_operations_center(request):
     bank_slugs = {"bank-deposit", "bank-withdrawal", "cash-deposit", "cash-withdrawal", "bank-fee"}
     return render(request, "crm/finance_operations/center.html", _common(request,
         primary_actions=primary_actions, cards=cards,
-        advanced_cards=[card for card in cards if card["slug"] not in bank_slugs | {"customer-payment", "expense", "money-transfer"}],
+        advanced_cards=[card for card in cards if card["slug"] not in bank_slugs | {"customer-payment", "expense", "money-transfer", "supplier-payment", "payroll"}],
         bank_cards=[card for card in cards if card["slug"] in bank_slugs],
         counts=counts, recent=recent, today=today, setup=setup,
         setup_required=not all(setup[key] for key in ("financial_accounts", "expense_categories", "cash_bank_accounts", "suppliers")),

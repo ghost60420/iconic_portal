@@ -1,0 +1,240 @@
+{% load static crm_people platform_tools crm_extras %}
+      {% if can_view_lifecycle_profit %}
+      <details {% if production_section_response %}open{% endif %} class="production-panel production-raw-details">
+        <summary>
+          <span>Internal Costing</span>
+          <small>Costing and Actuals: fabric, material, production, variance, profit, and actual costs</small>
+        </summary>
+        <div class="production-panel-actions">
+          {% if order.costing_header %}
+            <a href="{% url 'cost_sheet_detail' order.costing_header.pk %}" class="production-btn production-btn--tiny production-btn--ghost">Open Costing</a>
+          {% endif %}
+        </div>
+
+        {% if order.costing_header %}
+          <div class="production-muted-block">Linked costing: COST-{{ order.costing_header.pk }} / {{ order.costing_header.get_status_display }}</div>
+        {% elif cost_sheet_active %}
+          <div class="production-muted-block">Linked cost sheet: v{{ cost_sheet_active.version_number }}</div>
+        {% else %}
+          <div class="production-muted-block">No active cost sheet linked yet.</div>
+        {% endif %}
+
+        {% if shipments %}
+          <div class="production-table-wrap">
+            <table class="production-mini-table">
+              <thead><tr><th>Shipment</th><th>Carrier</th><th>Cost BDT</th><th>Cost CAD</th></tr></thead>
+              <tbody>
+                {% for s in shipments %}
+                  <tr>
+                    <td>SHP-{{ s.pk }}</td>
+                    <td>{{ s.get_carrier_display }}</td>
+                    <td>{{ s.cost_bdt|default:"-" }}</td>
+                    <td>{{ s.cost_cad|default:"-" }}</td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% endif %}
+
+        {% if lifecycle_profit and can_view_lifecycle_profit %}
+          <div class="production-variance" style="margin-bottom:16px;">
+            <h3>Automatic Profit Tracker</h3>
+            <p>
+              Invoice Total {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.invoice_total }}
+              - Sewing {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.sewing_cost }}
+              - Fabric {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.fabric_cost }}
+              - Print {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.print_cost }}
+              - Shipping {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.shipping_cost }}
+              - Trim {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.trim_cost }}
+              - Sampling {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.sampling_cost }}
+              = Net Profit {{ lifecycle_profit.currency }} {{ lifecycle_profit.display.net_profit }}
+            </p>
+            <div class="production-table-wrap">
+              <table class="production-mini-table">
+                <thead>
+                  <tr>
+                    <th>Metric</th>
+                    <th>Financial amount</th>
+                    <th>Basis</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Invoice Total</td>
+                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.invoice_total }}</td>
+                    <td>Linked invoice or quotation</td>
+                  </tr>
+                  <tr>
+                    <td>Sewing Cost</td>
+                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.sewing_cost }}</td>
+                    <td>Invoice internal sewing charge or costing labor</td>
+                  </tr>
+                  <tr>
+                    <td>Fabric Cost</td>
+                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.fabric_cost }}</td>
+                    <td>Approved costing fabric bucket</td>
+                  </tr>
+                  <tr>
+                    <td>Print Cost</td>
+                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.print_cost }}</td>
+                    <td>Print, process, embroidery, or wash costing rows</td>
+                  </tr>
+                  <tr>
+                    <td>Shipping</td>
+                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.shipping_cost }}</td>
+                    <td>Linked shipment internal cost</td>
+                  </tr>
+                  <tr>
+                    <td>Trim Cost</td>
+                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.trim_cost }}</td>
+                    <td>Approved costing trims bucket</td>
+                  </tr>
+                  <tr>
+                    <td>Sampling</td>
+                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.sampling_cost }}</td>
+                    <td>Sampling/development costing rows</td>
+                  </tr>
+                  <tr>
+                    <td>Commission</td>
+                    <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.commission_cost }}</td>
+                    <td>Approved costing commission</td>
+                  </tr>
+                  {% if lifecycle_profit.other_internal_cost %}
+                    <tr>
+                      <td>Other Internal Cost</td>
+                      <td>{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.other_internal_cost }}</td>
+                      <td>Remaining internal cost not mapped above</td>
+                    </tr>
+                  {% endif %}
+                  {% if lifecycle_profit.actual_production_cost %}
+                    <tr>
+                      <td>Actual Production Cost</td>
+                      <td>{{ lifecycle_profit.display.actual_production_cost|finance_money:"BDT" }}</td>
+                      <td>{% if lifecycle_profit.can_use_actual_production %}Used as production cost basis{% else %}Recorded in BDT; not mixed into {{ lifecycle_profit.currency }} profit{% endif %}</td>
+                    </tr>
+                  {% endif %}
+                  <tr>
+                    <td>Net Profit</td>
+                    <td>{% if lifecycle_profit.is_comparable %}{{ lifecycle_profit.currency }} {{ lifecycle_profit.display.net_profit }}{% else %}Not comparable{% endif %}</td>
+                    <td>{% if lifecycle_profit.is_comparable %}{{ lifecycle_profit.display.margin }}% margin{% else %}{{ lifecycle_profit.comparison_reason }}{% endif %}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            {% if lifecycle %}
+              <div class="production-muted-block">
+                Lifecycle:
+                <a href="{% url 'order_lifecycle_detail' lifecycle.pk %}">Open order lifecycle</a>
+              </div>
+            {% endif %}
+          </div>
+        {% endif %}
+
+        <form method="post" class="actual-grid production-actual-form">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="add_actual">
+          <label><span>Section</span>{{ actual_entry_form.section }}</label>
+          <label><span>Item</span>{{ actual_entry_form.item_name }}</label>
+          <label><span>UOM</span>{{ actual_entry_form.uom }}</label>
+          <label><span>Qty total</span>{{ actual_entry_form.actual_qty_total }}</label>
+          <label><span>Rate (BDT)</span>{{ actual_entry_form.actual_rate }}</label>
+          <label><span>Total cost (BDT)</span>{{ actual_entry_form.actual_total_cost }}</label>
+          <label class="production-actual-wide"><span>Notes</span>{{ actual_entry_form.notes }}</label>
+          <div class="production-actual-wide production-form-actions">
+            <button type="submit" class="production-btn production-btn--primary">Add Actual</button>
+          </div>
+        </form>
+
+        {% if actual_entries %}
+          <div class="production-actual-list">
+            {% for entry in actual_entries %}
+              <form method="post" class="actual-grid production-actual-row">
+                {% csrf_token %}
+                <input type="hidden" name="entry_id" value="{{ entry.id }}">
+                <input type="hidden" name="section" value="{{ entry.section }}">
+                <div><span>Section</span><strong>{{ entry.get_section_display }}</strong></div>
+                <label><span>Item</span><input type="text" name="item_name" value="{{ entry.item_name }}"></label>
+                <label><span>UOM</span><input type="text" name="uom" value="{{ entry.uom }}"></label>
+                <label><span>Qty</span><input type="number" step="0.0001" name="actual_qty_total" value="{{ entry.actual_qty_total }}"></label>
+                <label><span>Rate</span><input type="number" step="0.0001" name="actual_rate" value="{{ entry.actual_rate }}"></label>
+                <label><span>Total</span><input type="number" step="0.0001" name="actual_total_cost" value="{{ entry.actual_total_cost }}"></label>
+                <div class="production-row-actions">
+                  <button type="submit" name="action" value="update_actual" class="production-btn production-btn--tiny production-btn--ghost">Save</button>
+                  <button type="submit" name="action" value="delete_actual" class="production-btn production-btn--tiny production-btn--danger">Delete</button>
+                </div>
+              </form>
+            {% endfor %}
+          </div>
+        {% else %}
+          <div class="production-empty-inline">No actual costs yet.</div>
+        {% endif %}
+
+        {% if variance_report %}
+          <div class="production-variance">
+            <h3>Variance summary</h3>
+            <p>Quoted {{ variance_report.display.quoted_price_per_piece }} / Standard {{ variance_report.display.standard_cost_per_piece }} / Actual {{ variance_report.display.actual_cost_per_piece }}</p>
+            <p>Variance per piece {{ variance_report.display.variance_per_piece }} / Total variance {{ variance_report.display.total_variance }}</p>
+            <div class="production-table-wrap">
+              <table class="production-mini-table">
+                <thead>
+                  <tr>
+                    <th>Section</th>
+                    <th>Standard total</th>
+                    <th>Actual total</th>
+                    <th>Difference</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in variance_report.variance_rows %}
+                    <tr>
+                      <td>{{ row.section_label }}</td>
+                      <td>{{ row.display_standard_total }}</td>
+                      <td>{{ row.display_actual_total }}</td>
+                      <td>{{ row.display_difference }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        {% endif %}
+      </details>
+      {% else %}
+      <details class="production-panel production-raw-details">
+        <summary><span>Internal Costing</span><small>Restricted Section</small></summary>
+        <div class="production-muted-block">You do not have permission to view this financial section.</div>
+      </details>
+      {% endif %}
+      {% if can_view_lifecycle_profit %}
+      <details class="production-panel production-raw-details">
+        <summary>
+          <span>Admin / Raw Details</span>
+          <small>Advanced production cost and internal fields</small>
+        </summary>
+        <div class="production-raw-grid">
+          <div><span>Purchase Order Number</span><strong>{{ order.purchase_order_number|default:"Not set" }}</strong></div>
+          <div><span>Internal Order ID</span><strong>{{ order.internal_order_id|default:"Not set" }}</strong></div>
+          <div><span>Created</span><strong>{{ order.created_at|date:"Y-m-d H:i" }}</strong></div>
+          <div><span>Updated</span><strong>{{ order.updated_at|date:"Y-m-d H:i" }}</strong></div>
+          <div><span>Fabric required kg</span><strong>{{ order.fabric_required_kg|default:"not set" }}</strong></div>
+          <div><span>Fabric received kg</span><strong>{{ order.fabric_received_kg|default:"not set" }}</strong></div>
+          <div><span>Fabric used kg</span><strong>{{ order.fabric_used_kg|default:"not set" }}</strong></div>
+          <div><span>Fabric cost per kg</span><strong>{{ order.fabric_cost_per_kg_bdt|default:"not set" }}</strong></div>
+          <div><span>Thread cost</span><strong>{{ order.material_thread_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Zipper cost</span><strong>{{ order.material_zipper_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Accessories cost</span><strong>{{ order.material_accessories_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Label cost</span><strong>{{ order.material_label_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Cutting cost</span><strong>{{ order.production_cutting_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Sewing cost</span><strong>{{ order.production_sewing_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Finishing cost</span><strong>{{ order.production_finishing_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Packing cost</span><strong>{{ order.production_packing_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Overhead cost</span><strong>{{ order.production_overhead_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Other work cost</span><strong>{{ order.production_other_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Remake needed</span><strong>{% if order.remake_required %}Yes{% else %}No{% endif %}</strong></div>
+          <div><span>Remake qty</span><strong>{{ order.remake_qty|default:"not set" }}</strong></div>
+          <div><span>Remake cost</span><strong>{{ order.remake_cost_bdt|default:"not set" }}</strong></div>
+          <div><span>Total actual cost</span><strong>{{ order.actual_total_cost_bdt|default:"not set" }}</strong></div>
+        </div>
+      </details>
+      {% endif %}
