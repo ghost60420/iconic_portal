@@ -712,12 +712,14 @@ def _validate_customer_payment_submission(operation):
 
 
 @transaction.atomic
-def submit_invoice_payment(invoice, payment, *, actor, payment_account, reference, submission_token):
+def submit_invoice_payment(invoice, payment, *, actor, payment_account, reference, submission_token, save_as_draft=False, existing=None):
     """Reuse FinanceOperation as the pending receipt; InvoicePayment means verified money only."""
     if not submission_token:
         raise FinanceOperationError("Reload the payment form before submitting payment.")
     number = "PAY-" + sha256(f"{invoice.pk}:{submission_token}".encode()).hexdigest()[:32]
-    if FinanceOperation.objects.filter(operation_number=number).exists():
+    if existing is not None and (existing.invoice_id != invoice.pk or existing.operation_type != FinanceOperation.TYPE_CUSTOMER_PAYMENT):
+        raise FinanceOperationError("The draft must belong to this invoice and payment workflow.")
+    if FinanceOperation.objects.filter(operation_number=number).exclude(pk=getattr(existing, "pk", None)).exists():
         raise FinanceOperationError("This payment submission was already recorded.")
     operation = FinanceOperation(
         operation_number=number, operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT,
@@ -727,8 +729,11 @@ def submit_invoice_payment(invoice, payment, *, actor, payment_account, referenc
         rate_to_bdt=payment.rate_to_bdt, to_account=payment_account,
         payment_method=payment.payment_method, reference=reference, notes=payment.notes,
         business_purpose=f"Customer payment for invoice {invoice.invoice_number}",
+        details={**(existing.details if existing else {}), "invoice_payment_entry": True},
     )
-    return submit_operation(operation, actor=actor)
+    if save_as_draft or existing is not None:
+        operation = save_draft_operation(operation, actor=actor, existing=existing)
+    return operation if save_as_draft else submit_operation(operation, actor=actor)
 
 
 def _snapshot_operation_currency(operation, actor):

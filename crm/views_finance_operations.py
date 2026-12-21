@@ -18,6 +18,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from crm.forms_finance_operations import (
     CURRENCIES,
+    ExpenseCategoryChoiceField,
     PAYMENT_METHODS,
     CustomerAdjustmentOperationForm,
     FORM_BY_TYPE,
@@ -348,47 +349,90 @@ def _attach_document(operation, uploaded_file, *, actor, description):
 
 @require_financial_permission("operations")
 def finance_operations_center(request):
+    """One existing landing screen; all data retains its existing user/side scope."""
+    from decimal import Decimal
+    from django.db.models import F, Sum
+    from crm.services.financial_permissions import can_view_financial_core, scope_bank_accounts_for_user
+    from crm.services.invoice_state import can_manage_invoices
+
     locked_side = _requested_side(request)
-    scoped = scope_finance_operations_for_user(FinanceOperation.objects.all(), request.user)
-    if locked_side:
-        scoped = _operations_for_side(scoped, locked_side)
+    scoped = _operations_for_side(scope_finance_operations_for_user(FinanceOperation.objects.all(), request.user), locked_side)
     today = timezone.localdate()
-    counts = scoped.aggregate(
-        pending=Count("id", filter=Q(state=FinanceOperation.STATE_PENDING)),
-        approved=Count("id", filter=Q(state=FinanceOperation.STATE_APPROVED)),
-        evidence=Count("id", filter=Q(state=FinanceOperation.STATE_EVIDENCE_REQUIRED)),
-        today=Count("id", filter=Q(transaction_date=today)),
-        blocked=Count("id", filter=~Q(posting_error="")),
-    )
+    posted = Q(state=FinanceOperation.STATE_POSTED)
+    funding = Q(operation_type=FinanceOperation.TYPE_ACCOUNT_TRANSFER, from_account__side="CA", to_account__side="BD")
+    expressions = {
+        "pending": Count("id", filter=Q(state=FinanceOperation.STATE_PENDING)),
+        "approved": Count("id", filter=Q(state=FinanceOperation.STATE_APPROVED)),
+        "evidence": Count("id", filter=Q(state=FinanceOperation.STATE_EVIDENCE_REQUIRED)),
+        "today": Count("id", filter=Q(transaction_date=today)),
+        "blocked": Count("id", filter=~Q(posting_error="")),
+        "funding_pending": Count("id", filter=funding & Q(details__transfer_status="PENDING")),
+        "funding_received": Count("id", filter=funding & Q(details__transfer_status="RECEIVED")),
+        "funding_cancelled": Count("id", filter=funding & Q(details__transfer_status="CANCELLED")),
+        "funding_legacy": Count("id", filter=funding & ~Q(details__has_key="transfer_status")),
+    }
+    for currency in ("CAD", "USD", "BDT"):
+        expressions["received_" + currency] = Sum("total_amount", filter=posted & Q(currency=currency, operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT))
+        expressions["expenses_" + currency] = Sum("total_amount", filter=posted & Q(currency=currency, operation_type__in=(FinanceOperation.TYPE_COMPANY_EXPENSE, FinanceOperation.TYPE_UTILITY_BILL)))
+    counts = scoped.aggregate(**expressions)
+    invoices = scope_invoices_for_user(Invoice.objects.filter(is_archived=False).exclude(status="cancelled"), request.user)
+    if locked_side == "CA":
+        invoices = invoices.filter(Q(invoice_region="CA") | Q(invoice_region="", currency__in=("CAD", "USD")))
+    elif locked_side == "BD":
+        invoices = invoices.filter(Q(invoice_region="BD") | Q(invoice_region="", currency="BDT"))
+    outstanding = invoices.filter(total_amount__gt=F("paid_amount")).aggregate(**{
+        currency: Sum(F("total_amount") - F("paid_amount"), filter=Q(currency=currency)) for currency in ("CAD", "USD", "BDT")
+    })
     card_slugs = COUNTRY_CENTER_SLUGS.get(locked_side, PRIMARY_CENTER_SLUGS)
-    cards = [
-        workflow for slug in card_slugs
-        if can_submit_finance_operation(request.user, (workflow := WORKFLOW_BY_SLUG[slug])["operation_type"])
+    cards = [workflow for slug in card_slugs if can_submit_finance_operation(request.user, (workflow := WORKFLOW_BY_SLUG[slug])["operation_type"])]
+    can_bank = can_view_bank_details(request.user)
+    can_reports = can_view_financial_core(request.user)
+    can_transfer = can_submit_finance_operation(request.user, FinanceOperation.TYPE_ACCOUNT_TRANSFER)
+    def url(name, *args):
+        value = reverse(name, args=args)
+        return value + ("?side=" + locked_side if locked_side else "")
+    actions = [
+        ("receive", "Receive Money", "wallet", "Record a customer payment against an invoice.", "Choose invoice", url("finance_operation_create", "customer-payment"), can_submit_finance_operation(request.user, FinanceOperation.TYPE_CUSTOMER_PAYMENT)),
+        ("invoice", "Create Invoice", "file-plus-2", "Create an invoice or use an approved quotation.", "Create invoice", url("invoice_add"), can_manage_invoices(request.user)),
+        ("expense", "Pay Expenses", "receipt", "Record business costs and submit them for approval.", "Record expense", url("finance_operation_create", "expense"), can_submit_finance_operation(request.user, FinanceOperation.TYPE_COMPANY_EXPENSE)),
+        ("bank", "Bank & Cash", "landmark", "Review account readiness and bank or cash transactions.", "Review accounts", "#bank-cash", can_bank),
+        ("factory", "Send Money to Factory", "send", "Review Canada-to-Bangladesh funding and receipt status.", "Review funding", "#factory-funding", can_transfer),
+        ("approvals", "Approvals", "list-checks", "Review evidence and authorize eligible transactions.", "Review approvals", url("finance_approval_center"), can_view_finance_approval_center(request.user)),
+        ("reports", "Financial Reports", "chart-no-axes-combined", "Open existing reports with country and currency filters.", "View reports", "#financial-reports", can_reports),
+        ("advanced", "Advanced Accounting", "settings-2", "Access ledgers, setup and less frequent workflows.", "Open accounting tools", "#finance-advanced", _can_use_finance_advanced(request.user)),
     ]
-    recent = _operation_queryset(request)
-    if locked_side:
-        recent = _operations_for_side(recent, locked_side)
-    recent = recent.order_by("-created_at")[:8]
+    primary_actions = [dict(key=k, title=t, icon=i, description=d, button=b, url=u) for k,t,i,d,b,u,allowed in actions if allowed]
+    for card in primary_actions:
+        if card["key"] == "bank" and not getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False):
+            card["notice"] = "Activation pending"
+        if card["key"] == "factory" and not getattr(settings, "FINANCIAL_INTERCOMPANY_ADVANCES_ENABLED", False):
+            card["notice"] = "Posting inactive"
+    bank_states = []
+    if can_bank and locked_side in ("", "CA") and "CA" in accessible_financial_sides(request.user):
+        rows = scope_bank_accounts_for_user(CashBankAccount.objects.filter(gl_account__system_key__in=("RBC_BANK", "SCOTIABANK_BANK")), request.user).values("gl_account__system_key", "gl_account__code", "gl_account__account_type", "gl_account__subtype", "gl_account__is_active", "is_active", "side", "currency", "kind")
+        configured = {row["gl_account__system_key"]: row for row in rows}
+        for key, name, code, purpose in (("RBC_BANK", "RBC Royal Bank", "1021", "Proposed primary Canadian bank"), ("SCOTIABANK_BANK", "Scotiabank", "1022", "Proposed secondary Canadian bank")):
+            row = configured.get(key)
+            active = bool(row and row["is_active"] and row["gl_account__is_active"] and row["gl_account__account_type"] == "ASSET" and row["gl_account__subtype"] == "BANK" and row["side"] == "CA" and row["currency"] == "CAD" and row["kind"] == "BANK" and row["gl_account__code"] == code and getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False))
+            bank_states.append(dict(name=name, code=row["gl_account__code"] if row else code, purpose=purpose, status="Available for eligible transactions" if active else "Inactive — verification required" if row else "Not configured", active=active))
+    recent = _operations_for_side(scope_finance_operations_for_user(FinanceOperation.objects.select_related("customer", "supplier", "invoice"), request.user), locked_side).order_by("-created_at")[:8]
     setup = _setup_snapshot()
-    return render(
-        request,
-        "crm/finance_operations/center.html",
-        _common(
-            request,
-            cards=cards,
-            counts=counts,
-            recent=recent,
-            today=today,
-            setup=setup,
-            setup_required=not all(
-                setup[key]
-                for key in ("financial_accounts", "expense_categories", "cash_bank_accounts", "suppliers")
-            ),
-            can_manage_setup=can_manage_financial_transactions(request.user),
-            locked_side=locked_side,
-            country_name={"CA": "Canada", "BD": "Bangladesh"}.get(locked_side, ""),
-        ),
-    )
+    bank_slugs = {"bank-deposit", "bank-withdrawal", "cash-deposit", "cash-withdrawal", "bank-fee"}
+    return render(request, "crm/finance_operations/center.html", _common(request,
+        primary_actions=primary_actions, cards=cards,
+        advanced_cards=[card for card in cards if card["slug"] not in bank_slugs | {"customer-payment", "expense", "money-transfer"}],
+        bank_cards=[card for card in cards if card["slug"] in bank_slugs],
+        counts=counts, recent=recent, today=today, setup=setup,
+        setup_required=not all(setup[key] for key in ("financial_accounts", "expense_categories", "cash_bank_accounts", "suppliers")),
+        can_manage_setup=can_manage_financial_transactions(request.user),
+        can_view_reports=can_reports, can_transfer=can_transfer,
+        show_advanced=_can_use_finance_advanced(request.user), bank_states=bank_states,
+        bank_tracking_active=bool(getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False)),
+        factory_tracking_active=bool(getattr(settings, "FINANCIAL_TRANSFER_RECEIPT_TRACKING_ENABLED", False)),
+        intercompany_posting_active=bool(getattr(settings, "FINANCIAL_INTERCOMPANY_ADVANCES_ENABLED", False)),
+        currency_rows=[dict(currency=c, received=counts["received_" + c] or Decimal("0"), outstanding=outstanding[c] or Decimal("0"), expenses=counts["expenses_" + c] or Decimal("0")) for c in ("CAD", "USD", "BDT")],
+        locked_side=locked_side, country_name={"CA": "Canada", "BD": "Bangladesh"}.get(locked_side, ""),
+    ))
 
 
 def _form_for_request(request, workflow, *, bind=True, locked_side="", initial=None):
@@ -478,6 +522,8 @@ def finance_operation_create(request, workflow_slug):
     if not can_submit_finance_operation(request.user, workflow["operation_type"]):
         raise Http404("Finance workflow not found.")
     editing_draft = _draft_for_request(request, workflow)
+    if editing_draft and workflow["operation_type"] == FinanceOperation.TYPE_CUSTOMER_PAYMENT and editing_draft.details.get("invoice_payment_entry"):
+        return redirect(reverse("invoice_payment_add", args=[editing_draft.invoice_id]) + f"?draft={editing_draft.pk}")
     locked_side = _requested_side(request)
     if editing_draft:
         if locked_side and editing_draft.side != locked_side:
@@ -582,6 +628,24 @@ def finance_operation_create(request, workflow_slug):
         _utility_context(request, form, locked_side=locked_side)
         if workflow["operation_type"] == FinanceOperation.TYPE_UTILITY_BILL else {}
     )
+    if request.method == "GET" and workflow["operation_type"] == FinanceOperation.TYPE_COMPANY_EXPENSE:
+        # Reuse Step 2D display batching for the existing dropdowns. Bound forms
+        # keep their original querysets and always validate current permissions.
+        from django import forms
+        from crm.services.platform_tools import display_rows_subquery, display_rows
+        choices = {f"choice_{i}_{name}": field for i, current in enumerate((form, category_form)) if current is not None
+                   for name, field in current.fields.items() if isinstance(field, forms.ModelChoiceField)}
+        loaded = get_user_model().objects.filter(pk=request.user.pk).annotate(**{
+            name: display_rows_subquery(field.queryset) for name, field in choices.items()
+        }).first()
+        for name, field in choices.items():
+            rows = display_rows(getattr(loaded, name), field.queryset.model, annotations=field.queryset.query.annotations)
+            if isinstance(field, ExpenseCategoryChoiceField):
+                field._display_choice_rows = rows
+                field.choices = list(field.iterator(field))
+            else:
+                iterator = field.iterator(field)
+                field.choices = ([('', field.empty_label)] if field.empty_label is not None else []) + [iterator.choice(row) for row in rows]
     context.update(
         workflow=workflow,
         form=form,

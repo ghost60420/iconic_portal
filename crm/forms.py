@@ -1934,7 +1934,8 @@ class InvoicePaymentForm(forms.ModelForm):
             "notes": forms.Textarea(attrs={"class": "form-control", "rows": 3}),
         }
 
-    def __init__(self, *args, invoice=None, user=None, **kwargs):
+    def __init__(self, *args, invoice=None, user=None, operation=None, **kwargs):
+        self.operation = operation
         self.invoice = invoice
         self.user = user
         super().__init__(*args, **kwargs)
@@ -1982,7 +1983,10 @@ class InvoicePaymentForm(forms.ModelForm):
             self.fields["payment_account"].queryset = accounts
             from crm.services.financial_permissions import bank_choices_for_date, prepare_bank_field
             raw_date = self.data.get("payment_date") if self.is_bound else self.initial.get("payment_date", timezone.localdate())
-            bank_date = parse_date(raw_date) if isinstance(raw_date, str) else raw_date
+            try:
+                bank_date = parse_date(raw_date) if isinstance(raw_date, str) else raw_date
+            except (TypeError, ValueError):
+                bank_date = None  # The DateField reports invalid input; no default bank is inferred.
             accounts = bank_choices_for_date(accounts, bank_date)
             self.fields["payment_account"].queryset = accounts
             eligible_accounts = list(accounts)
@@ -2092,7 +2096,7 @@ class InvoicePaymentForm(forms.ModelForm):
                     "amount",
                     "Payment exceeds the outstanding invoice balance. Use the approved customer credit workflow for any excess.",
                 )
-            if reference and customer_payment_reference_exists(self.invoice.customer, reference):
+            if reference and customer_payment_reference_exists(self.invoice.customer, reference, exclude_operation=self.operation):
                 self.add_error(
                     "reference",
                     "A customer payment with this reference already exists. Review the existing payment before recording another.",

@@ -557,7 +557,7 @@ class FinanceOperationsTests(TestCase):
         client.force_login(self.submitter)
         canada = client.get(f"{reverse('finance_operations_center')}?side=CA")
         self.assertEqual(canada.status_code, 200)
-        self.assertContains(canada, "Canada Daily Transactions")
+        self.assertContains(canada, "Canada Financial Center")
         self.assertEqual(len(canada.context["cards"]), 15)
         self.assertContains(
             canada,
@@ -568,7 +568,7 @@ class FinanceOperationsTests(TestCase):
 
         bangladesh = client.get(f"{reverse('finance_operations_center')}?side=BD")
         self.assertEqual(bangladesh.status_code, 200)
-        self.assertContains(bangladesh, "Bangladesh Daily Transactions")
+        self.assertContains(bangladesh, "Bangladesh Financial Center")
         self.assertContains(bangladesh, "Add Production Cost")
         self.assertContains(bangladesh, "Add Factory Daily Cost")
         self.assertContains(bangladesh, "Record Inventory Adjustment")

@@ -209,13 +209,19 @@ def _category_group(category):
 
 
 class GroupedExpenseCategoryIterator(ModelChoiceIterator):
+    def __len__(self):
+        rows = getattr(self.field, "_display_choice_rows", None)
+        return len(rows) + (self.field.empty_label is not None) if rows is not None else super().__len__()
+
     def __iter__(self):
         if self.field.empty_label is not None:
             yield ("", self.field.empty_label)
         groups = OrderedDict()
-        queryset = self.queryset
-        if not queryset._prefetch_related_lookups:
-            queryset = queryset.iterator()
+        queryset = getattr(self.field, "_display_choice_rows", None)
+        if queryset is None:
+            queryset = self.queryset
+            if not queryset._prefetch_related_lookups:
+                queryset = queryset.iterator()
         for category in queryset:
             groups.setdefault(_category_group(category), []).append(self.choice(category))
         for group, choices in groups.items():

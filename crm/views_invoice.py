@@ -11,8 +11,8 @@ from django.contrib.auth.decorators import login_required, user_passes_test
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.contrib.staticfiles import finders
 from django.db import IntegrityError, OperationalError, transaction
-from django.db.models import F, Q, Sum
-from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
+from django.db.models import Exists, F, OuterRef, Q, Sum
+from django.http import Http404, HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -809,8 +809,11 @@ def _static_if_exists(path: str) -> str:
     return path if finders.find(path) else ""
 
 
-def _invoice_default_deposit_values(invoice_settings=None) -> dict:
-    if invoice_settings is None:
+_UNLOADED_INVOICE_SETTINGS = object()
+
+
+def _invoice_default_deposit_values(invoice_settings=_UNLOADED_INVOICE_SETTINGS) -> dict:
+    if invoice_settings is _UNLOADED_INVOICE_SETTINGS:
         invoice_settings = _invoice_settings()
     return {
         "sample": getattr(invoice_settings, "default_sample_deposit_percentage", None) or Decimal("100.00"),
@@ -1107,7 +1110,7 @@ def _reuse_invoice(request, invoice, locked_side):
     return redirect("invoice_view", pk=invoice.pk)
 
 
-def _build_quick_quotation_invoice_prefill(quotation_id, user):
+def _build_quick_quotation_invoice_prefill(quotation_id, user, *, invoice_settings):
     try:
         quote_pk = int(quotation_id)
     except (TypeError, ValueError):
@@ -1116,17 +1119,21 @@ def _build_quick_quotation_invoice_prefill(quotation_id, user):
         QuickCosting.objects.select_related(
             "opportunity", "opportunity__lead", "opportunity__customer",
             "opportunity__lead__customer", "production_order", "production_order__customer",
-        ), pk=quote_pk,
+        ).annotate(_invoice_source_owned=Exists(Opportunity.objects.filter(pk=OuterRef("opportunity_id")).filter(
+            Q(assigned_to=user) | employee_lead_ownership_q(user, "lead__")
+        ))), pk=quote_pk,
     )
+    if quick.opportunity_id:
+        quick.opportunity._invoice_source_owned = quick._invoice_source_owned
     market, _currency = _quick_costing_market_and_currency(quick)
-    if not _can_access_invoice_source(user, quick, "BD" if market == "bangladesh" else "CA"):
+    if not _can_access_invoice_source(user, quick, "BD" if market == "bangladesh" else "CA", opportunity=quick.opportunity):
         return {"forbidden": "You do not have access to invoice this quotation."}
     existing = Invoice.objects.filter(quick_costing=quick).order_by("-created_at", "-pk").first()
     if existing:
         return {"existing_invoice": existing}
     # Reuse an existing invoice before calculating a new draft (which may need FX configuration).
     try:
-        draft = build_quick_quotation_invoice(quick)
+        draft = build_quick_quotation_invoice(quick, invoice_settings=invoice_settings)
     except CostingWorkflowError as exc:
         return {"error": str(exc), "redirect": reverse("quick_costing_client_quotation", args=[quick.pk])}
     if (
@@ -1185,15 +1192,20 @@ def _build_quotation_invoice_prefill(quotation_id, user, deposit_defaults=None):
 
     costing = get_object_or_404(
         CostingHeader.objects.select_related(
+            "smv",
             "opportunity",
             "opportunity__lead",
             "opportunity__customer",
             "opportunity__lead__customer",
             "customer",
-        ),
+        ).annotate(_invoice_source_owned=Exists(Opportunity.objects.filter(pk=OuterRef("opportunity_id")).filter(
+            Q(assigned_to=user) | employee_lead_ownership_q(user, "lead__")
+        ))),
         pk=quote_pk,
     )
-    if not _can_access_invoice_source(user, costing, _quotation_invoice_region(costing)):
+    if costing.opportunity_id:
+        costing.opportunity._invoice_source_owned = costing._invoice_source_owned
+    if not _can_access_invoice_source(user, costing, _quotation_invoice_region(costing), opportunity=costing.opportunity):
         return {"forbidden": "You do not have access to invoice this quotation."}
     existing = Invoice.objects.filter(costing_header=costing).order_by("-created_at", "-pk").first()
     if existing:
@@ -2227,14 +2239,15 @@ def invoice_add(request):
     if not user_can_manage_invoices and not (quotation_id or quick_quotation_id):
         return HttpResponseForbidden("Invoice manager access or a CEO-approved quotation is required.")
 
-    deposit_defaults = _invoice_default_deposit_values()
+    invoice_settings = _invoice_settings()
+    deposit_defaults = _invoice_default_deposit_values(invoice_settings)
     initial = {"deposit_percentage": _default_deposit_for("north_america", "bulk", defaults=deposit_defaults)}
     if locked_side:
         initial.update(
             currency="BDT" if locked_side == "BD" else "CAD",
             invoice_market="bangladesh" if locked_side == "BD" else "north_america",
         )
-    quotation_prefill = _build_quick_quotation_invoice_prefill(quick_quotation_id, request.user) if quick_quotation_id else _build_quotation_invoice_prefill(
+    quotation_prefill = _build_quick_quotation_invoice_prefill(quick_quotation_id, request.user, invoice_settings=invoice_settings) if quick_quotation_id else _build_quotation_invoice_prefill(
         quotation_id,
         request.user,
         deposit_defaults=deposit_defaults,
@@ -3291,7 +3304,7 @@ def invoice_pdf(request, pk):
 @require_http_methods(["GET", "POST"])
 def invoice_payment_add(request, pk):
     from crm.services.finance_operations import submit_invoice_payment
-    from crm.services.financial_permissions import can_access_invoice, can_submit_finance_operation
+    from crm.services.financial_permissions import can_access_invoice, can_submit_finance_operation, can_manage_financial_transactions
     from crm.models import FinanceOperation
 
     from django.db.models import Case, When, Value, OuterRef, Exists, Subquery
@@ -3313,6 +3326,19 @@ def invoice_payment_add(request, pk):
     allowed = inv._payment_access_allowed if request.method == "GET" else can_access_invoice(request.user, inv)
     if not can_submit_finance_operation(request.user, FinanceOperation.TYPE_CUSTOMER_PAYMENT) or not allowed:
         return HttpResponseForbidden("Payment entry requires access to this invoice and country.")
+    draft_id = request.POST.get("draft_id") if request.method == "POST" else request.GET.get("draft")
+    draft = None
+    if draft_id:
+        if not str(draft_id).isdigit():
+            raise Http404("Payment draft not found.")
+        if request.method == "GET":
+            draft = next((row for row in display_rows(inv._display_pending, FinanceOperation) if row.pk == int(draft_id) and row.state == FinanceOperation.STATE_DRAFT), None)
+            if draft is None:
+                raise Http404("Payment draft not found.")
+        else:
+            draft = get_object_or_404(FinanceOperation, pk=draft_id, invoice=inv, operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT, state=FinanceOperation.STATE_DRAFT)
+        if draft.created_by_id != request.user.pk and not can_manage_financial_transactions(request.user):
+            return HttpResponseForbidden("You cannot edit this payment draft.")
     def payment_screen(form):
         from crm.services.production_payment import invoice_payment_summary
         pending = display_rows(inv._display_pending, FinanceOperation) if hasattr(inv, "_display_pending") else list(inv.finance_operations.filter(operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT).exclude(state__in=[FinanceOperation.STATE_POSTED, FinanceOperation.STATE_REJECTED, FinanceOperation.STATE_REVERSED]))
@@ -3322,6 +3348,7 @@ def invoice_payment_add(request, pk):
             "can_record_payment": True,
             "payment_summary": invoice_payment_summary(inv, operation_states=[row.state for row in pending]),
             "pending_payments": pending,
+            "payment_draft": draft,
         })
     if request.method == "GET":
         rate_rows = display_rows(inv._display_fallback_rate, ExchangeRate)
@@ -3330,9 +3357,16 @@ def invoice_payment_add(request, pk):
         period_rows = display_rows(inv._display_periods, FinancialPeriod)
         inv._display_payment_period = period_rows[0] if period_rows else None
         initial = {"payment_date": today}
-        return payment_screen(InvoicePaymentForm(invoice=inv, user=request.user, initial=initial))
-    form = InvoicePaymentForm(request.POST, request.FILES, invoice=inv, user=request.user)
+        if draft:
+            initial.update(payment_date=draft.transaction_date, amount=draft.total_amount, payment_method=draft.payment_method,
+                           payment_account=draft.to_account_id, reference=draft.reference, notes=draft.notes)
+        return payment_screen(InvoicePaymentForm(invoice=inv, user=request.user, initial=initial, operation=draft))
+    form = InvoicePaymentForm(request.POST, request.FILES, invoice=inv, user=request.user, operation=draft)
     if not form.is_valid():
+        return payment_screen(form)
+    action = request.POST.get("action", "submit")
+    if action not in {"draft", "submit"}:
+        form.add_error(None, "Choose Save draft or Submit for verification.")
         return payment_screen(form)
     try:
         with transaction.atomic():
@@ -3341,6 +3375,7 @@ def invoice_payment_add(request, pk):
                 payment_account=form.cleaned_data["payment_account"],
                 reference=form.cleaned_data["reference"],
                 submission_token=form.cleaned_data["submission_token"],
+                save_as_draft=action == "draft", existing=draft,
             )
             receipt = form.cleaned_data.get("receipt")
             if receipt:
@@ -3357,6 +3392,9 @@ def invoice_payment_add(request, pk):
     except OperationalError:
         form.add_error(None, "Payment could not be saved because the database is temporarily unavailable. Review payment history before retrying with this same form.")
         return payment_screen(form)
+    if action == "draft":
+        messages.success(request, "Payment draft saved. No payment or journal has been posted.")
+        return redirect(reverse("invoice_payment_add", args=[inv.pk]) + f"?draft={operation.pk}")
     messages.success(request, "PAYMENT RECORDED — PENDING VERIFICATION. Finance or CEO must confirm receipt before balances change.")
     return redirect("invoice_view", pk=inv.pk)
 

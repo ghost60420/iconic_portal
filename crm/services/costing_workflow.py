@@ -67,8 +67,12 @@ def _clamp_percentage(value, fallback):
     return value
 
 
-def _default_invoice_deposit_percentage(*, invoice_type="bulk", invoice_market="north_america"):
-    settings_obj = InvoiceSettings.active()
+_UNLOADED_INVOICE_SETTINGS = object()
+
+
+def _default_invoice_deposit_percentage(*, invoice_type="bulk", invoice_market="north_america", settings_obj=_UNLOADED_INVOICE_SETTINGS):
+    if settings_obj is _UNLOADED_INVOICE_SETTINGS:
+        settings_obj = InvoiceSettings.active()
     if invoice_type == "sample":
         value = getattr(settings_obj, "default_sample_deposit_percentage", None) if settings_obj else None
         return _clamp_percentage(value, DEFAULT_SAMPLE_DEPOSIT_PERCENTAGE)
@@ -403,7 +407,7 @@ def create_invoice_from_costing(costing, user=None):
         return invoice, True
 
 
-def build_quick_quotation_invoice(quick_costing):
+def build_quick_quotation_invoice(quick_costing, *, invoice_settings=_UNLOADED_INVOICE_SETTINGS):
     """Build an unsaved invoice with the established quick quotation calculations."""
     summary = quick_costing.calculation_summary()
     market, currency = _quick_costing_market_and_currency(quick_costing)
@@ -422,7 +426,7 @@ def build_quick_quotation_invoice(quick_costing):
         if quick_costing.is_bangladesh_local_sewing
         else ("sample" if quick_costing.costing_purpose == QuickCosting.PURPOSE_SAMPLE else "bulk")
     )
-    deposit_percentage = _default_invoice_deposit_percentage(invoice_type=invoice_type, invoice_market=market)
+    deposit_percentage = _default_invoice_deposit_percentage(invoice_type=invoice_type, invoice_market=market, settings_obj=invoice_settings)
     opportunity = quick_costing.opportunity
     lead = getattr(opportunity, "lead", None) if opportunity else None
     customer = None

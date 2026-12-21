@@ -2,9 +2,9 @@
       <div class="cardx pay-section noPrint" id="payment-received-form">
         <div class="pad">
           <div class="pay-section-title">
-            <span>RECORD PAYMENT</span>
+            <span>Payment details</span>
           </div>
-          <p class="pay-help">Record the customer payment once. Its status is PENDING VERIFICATION until Finance or CEO confirms receipt and Financial Core posts it. Unverified payments do not reduce the balance. Production release follows its existing approval requirements independently of payment.</p>
+          <p class="pay-help">Record the customer payment once. Save a draft without a receipt, or submit for Finance/CEO verification. The invoice balance changes only after verification and posting. Production follows its existing approvals independently.</p>
           {% for warning in payment_form.configuration_warnings %}<div class="pay-alert pay-alert--warn">{{ warning }}</div>{% endfor %}
 
           {% if payment_form.non_field_errors %}
@@ -14,6 +14,7 @@
           <form method="post" action="{% url 'invoice_payment_add' invoice.pk %}" enctype="multipart/form-data" novalidate>
             {% csrf_token %}
             {{ payment_form.submission_token }}
+            {% if payment_draft %}<input type="hidden" name="draft_id" value="{{ payment_draft.pk }}">{% endif %}
             <div class="pay-form-grid">
               <div class="pay-field">
                 <label for="{{ payment_form.payment_date.id_for_label }}">Payment date</label>
@@ -22,7 +23,7 @@
               </div>
 
               <div class="pay-field">
-                <label for="{{ payment_form.amount.id_for_label }}">New payment amount</label>
+                <label for="{{ payment_form.amount.id_for_label }}">Amount received</label>
                 {{ payment_form.amount }}
                 {% if payment_form.amount.errors %}<div class="pay-error">{{ payment_form.amount.errors }}</div>{% endif %}
               </div>
@@ -63,8 +64,10 @@
               </div>
             </div>
 
+            <div class="step3-projected"><span>Remaining balance after verification</span><output id="step3-payment-balance" aria-live="polite">{{ invoice.currency }} {{ invoice.balance|floatformat:2 }}</output></div>
             <div class="pay-actions">
-              <button class="pay-save" type="submit">RECORD PAYMENT</button>
+              <button class="pay-draft" type="submit" name="action" value="draft">Save draft</button>
+              <button class="pay-save" type="submit" name="action" value="submit">Submit for verification</button>
             </div>
           </form>
         </div>

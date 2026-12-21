@@ -3,7 +3,6 @@
 {% block content %}
 <main class="fc-shell ops-form-page" data-country="{{ locked_side }}" data-can-manage-setup="{% if can_manage_setup %}1{% else %}0{% endif %}">
   {% include "crm/finance_operations/_styles.html" %}
-  {% include "crm/finance_operations/_nav.html" %}
 
   <div class="ops-toolbar ops-form-toolbar">
     <div>
@@ -18,7 +17,7 @@
       <p class="ops-form-note">{{ workflow.group }}</p>
     </div>
     <a class="fc-btn ops-btn-outline" href="{% url 'finance_operations_center' %}{% if locked_side %}?side={{ locked_side }}{% endif %}">
-      <i data-lucide="arrow-left"></i>Back
+      <i data-lucide="arrow-left"></i>Financial Center
     </a>
   </div>
 

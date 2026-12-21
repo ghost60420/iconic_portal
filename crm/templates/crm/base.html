@@ -694,13 +694,14 @@
             </a>
             <div class="crm-dropdown-menu" role="menu" data-finance-menu="production">
               <div class="crm-dd-title">Finance</div>
+              {% if finance_ops_menu.enabled %}<a class="crm-dd-item" href="{% url 'finance_operations_center' %}">Open Financial Center</a>{% endif %}
               {% if finance_ops_menu.approvals %}<a class="crm-dd-item" href="{% url 'finance_approval_center' %}">Pending Approvals{% if show_finance_pending_approval_count %} <span class="crm-dd-badge">{{ finance_pending_approval_count }}</span>{% endif %}</a>{% endif %}
               {% if finance_ops_menu.canada and current_url != 'quick_costing_client_quotation' %}
                 <div class="crm-nested-submenu">
                   <button type="button" class="crm-submenu-toggle" aria-expanded="false"><span>Canada Finance</span><span class="crm-submenu-caret">›</span></button>
                   <div class="crm-submenu-panel" role="menu">
-                    {% if finance_ops_menu.company_reports %}<a class="crm-dd-item" href="{{ finance_dashboard_url }}?side=CA">Canada Dashboard</a>{% endif %}
-                    {% if finance_ops_menu.enabled %}<a class="crm-dd-item" href="{% url 'finance_operations_center' %}?side=CA">Canada Daily Transactions</a>{% endif %}
+                    {% if finance_ops_menu.company_reports %}<a class="crm-dd-item" href="{{ finance_dashboard_url }}?side=CA">Canada Accounting Dashboard</a>{% endif %}
+                    {% if finance_ops_menu.enabled %}<a class="crm-dd-item" href="{% url 'finance_operations_center' %}?side=CA">Canada Financial Center</a>{% endif %}
                     {% if can_acc_ca and invoice_list_url %}<a class="crm-dd-item" href="{{ invoice_list_url }}?side=CA">Canada Invoices</a>{% endif %}
                     {% if finance_ops_menu.customer_payment %}<a class="crm-dd-item" href="{% url 'finance_operation_create' 'customer-payment' %}?side=CA">Canada Customer Payments</a>{% endif %}
                     {% if finance_ops_menu.supplier_bill %}<a class="crm-dd-item" href="{% url 'finance_operation_create' 'supplier-bill' %}?side=CA">Canada Supplier Bills</a>{% endif %}
@@ -717,8 +718,8 @@
                 <div class="crm-nested-submenu">
                   <button type="button" class="crm-submenu-toggle" aria-expanded="false"><span>Bangladesh Finance</span><span class="crm-submenu-caret">›</span></button>
                   <div class="crm-submenu-panel" role="menu">
-                    {% if finance_ops_menu.company_reports and can_acc_bd %}<a class="crm-dd-item" href="{% url 'accounting_bd_dashboard' %}">Bangladesh Dashboard</a>{% endif %}
-                    {% if finance_ops_menu.enabled %}<a class="crm-dd-item" href="{% url 'finance_operations_center' %}?side=BD">Bangladesh Daily Transactions</a>{% endif %}
+                    {% if finance_ops_menu.company_reports and can_acc_bd %}<a class="crm-dd-item" href="{% url 'accounting_bd_dashboard' %}">Bangladesh Accounting Dashboard</a>{% endif %}
+                    {% if finance_ops_menu.enabled %}<a class="crm-dd-item" href="{% url 'finance_operations_center' %}?side=BD">Bangladesh Financial Center</a>{% endif %}
                     {% if finance_ops_menu.customer_payment %}<a class="crm-dd-item" href="{% url 'finance_operation_create' 'customer-payment' %}?side=BD">Bangladesh Customer Payments</a>{% endif %}
                     {% if finance_ops_menu.supplier_bill %}<a class="crm-dd-item" href="{% url 'finance_operation_create' 'supplier-bill' %}?side=BD">Bangladesh Supplier Bills</a>{% endif %}
                     {% if finance_ops_menu.supplier_payment %}<a class="crm-dd-item" href="{% url 'finance_operation_create' 'supplier-payment' %}?side=BD">Bangladesh Supplier Payments</a>{% endif %}

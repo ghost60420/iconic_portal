@@ -244,7 +244,7 @@ class InvoicePaymentLiveFixTests(TestCase):
                 self.customer.contact_name = contact
                 self.customer.save(update_fields=["account_brand", "contact_name"])
                 page = self.client.get(reverse("invoice_payment_add", args=[invoice.pk]))
-                self.assertContains(page, f"Customer: <strong>{expected}</strong>", html=True)
+                self.assertContains(page, f"<dt>Customer</dt><dd>{expected}</dd>", html=True)
 
     def test_reference_is_optional_and_missing_period_is_shown_inline(self):
         invoice = self.invoice("LIVE-OPTIONAL-REFERENCE", total="50.00")

@@ -316,6 +316,9 @@
   .invoice-calculator-result{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;font-size:12px;line-height:1.5}
   .invoice-calculator-result output{font-weight:900}
   #invoice-adjustment-approval input[type="checkbox"]{width:auto !important;margin-right:6px}
+  .invoice-extra-options>summary{min-height:44px;display:flex;align-items:center;cursor:pointer;gap:10px}
+  .invoice-extra-options>summary:focus-visible{outline:2px solid #fbbf24;outline-offset:3px}
+  .wrap .head .sub{max-width:620px;line-height:1.6}
 </style>
 
 <div class="container-fluid">
@@ -331,7 +334,7 @@
           {% if mode == "edit" and invoice %}
             Invoice <span class="mono">{{ invoice.invoice_number }}</span>
           {% else %}
-            Create a new invoice record
+            Review customer, PO references, quantities and the approved amount first. Open optional sections for costing, shipping and adjustments.
           {% endif %}
         </div>
       </div>
@@ -355,7 +358,7 @@
           <div class="err">Please fix the errors below and save again.</div>
         {% endif %}
 
-        <form method="post" novalidate>
+        <form method="post" novalidate aria-label="Invoice details">
           {% csrf_token %}
           {% if opportunity_prefill %}
             <input type="hidden" name="source_opportunity_id" value="{{ opportunity_prefill.source_opportunity_id }}">
@@ -636,7 +639,7 @@
                 </details>
               {% endif %}
 
-              <p class="rowTitle" style="margin-top:16px;">Payment Summary</p>
+              <p class="rowTitle" style="margin-top:16px;">Invoice totals and payment terms</p>
               <details class="invoice-extra-options" id="invoice-recorded-balance"{% if form.paid_amount.errors %} open{% endif %}>
                 <summary>Recorded payment balance (read only)</summary>
                 <label for="{{ form.paid_amount.id_for_label }}">Previously recorded amount</label>
@@ -661,15 +664,17 @@
                 </div>
               </div>
 
+              <details class="invoice-extra-options" id="invoice-optional-notes"{% if form.notes.errors %} open{% endif %}><summary>Invoice notes (optional)</summary>
               <div class="mb-3" style="margin-top:12px;">
                 <label for="{{ form.notes.id_for_label }}">Notes</label>
                 {{ form.notes }}
                 {% if form.notes.errors %}<div class="err">{{ form.notes.errors }}</div>{% endif %}
               </div>
+              </details>
 
               {% if can_manage_invoice_costing and form.sewing_charge %}
                 <details class="internalCostBox invoice-extra-options" id="invoice-internal-costs"{% if form.sewing_charge.errors or form.internal_sewing_cost_per_piece.errors or form.other_internal_cost.errors or form.internal_cost_note.errors %} open{% endif %}>
-                  <summary class="internalCostTitle">Internal Costing</summary>
+                  <summary class="internalCostTitle">Advanced Internal Costing — sewing and other costs</summary>
                   <div class="internalCostWarn">
                     Internal only. This information will not appear on the client invoice or PDF.
                   </div>
@@ -708,7 +713,7 @@
 
               {% if form.shipment_weight_kg %}
                 <details class="invoice-extra-options" id="invoice-shipping-calculator"{% if form.shipment_weight_kg.errors or form.chargeable_weight_kg.errors or form.fedex_rate_per_kg.errors or form.additional_shipping_charges.errors or form.shipping_treatment.errors %} open{% endif %}>
-                  <summary>Shipping Calculator</summary>
+                  <summary>FedEx Shipping Calculator</summary>
                   <div class="help">{% if form.fedex_rate_per_kg %}Enter a confirmed FedEx rate in the invoice currency. No rate is assumed. The estimate is not a payment or an accounting posting.{% else %}Record shipment weights here. Shipping rates and internal costs require existing invoice costing access.{% endif %}</div>
                   <div class="row2" style="margin-top:12px;">
                     <div class="mb-3">
