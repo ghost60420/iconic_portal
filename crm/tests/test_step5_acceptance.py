@@ -101,6 +101,59 @@ class Step5ProductionLoadingTests(TestCase):
             with self.subTest(panel=panel):
                 self.measure('ceo', panel)
 
+    def test_audit_actor_names_missing_profiles_and_growth_are_bounded(self):
+        from crm.models import CRMAuditLog, EmployeeProfile
+        from crm.services.employee_profiles import employee_display_name
+
+        actors = []
+        for index in range(12):
+            # Legacy users can lack profiles; bulk insertion avoids the modern
+            # automatic profile signal in this isolated regression fixture.
+            actor = get_user_model()(username=f'step5-audit-{index}',
+                first_name='Audit', last_name=f'Actor {index}')
+            get_user_model().objects.bulk_create([actor])
+            if index % 3 == 0:
+                EmployeeProfile.objects.create(user=actor, display_name=f'Display Actor {index}')
+            elif index % 3 == 1:
+                EmployeeProfile.objects.create(user=actor, display_name='')
+            actors.append(actor)
+        expected_names = [employee_display_name(actor) for actor in actors]
+        audit_rows = [CRMAuditLog.objects.create(actor=actor, module='production',
+            record_id=str(self.order.pk), action_type=CRMAuditLog.ACTION_UPDATED,
+            field_name='notes', new_value=f'Audit content {index}')
+            for index, actor in enumerate(actors)]
+        original_rows = list(CRMAuditLog.objects.values())
+        for role in ('ceo', 'sales', 'finance', 'production_manager'):
+            response = self.measure(role, 'activity')
+            for name in expected_names:
+                self.assertContains(response, name)
+            if role == 'ceo':
+                self.assertContains(response, 'Synthetic production note 0')
+            self.assertEqual(list(CRMAuditLog.objects.values()), original_rows)
+
+        # The existing twelve-entry timeline limit must bound both SQL and output.
+        CRMAuditLog.objects.bulk_create([
+            CRMAuditLog(actor=actors[index % len(actors)], module='production',
+                record_id=str(self.order.pk), action_type=CRMAuditLog.ACTION_UPDATED,
+                new_value=f'Older synthetic activity {index}') for index in range(120)])
+        CRMAuditLog.objects.exclude(pk__in=[row.pk for row in audit_rows]).update(
+            created_at=timezone.now() - timezone.timedelta(days=1))
+        response = self.measure('ceo', 'activity')
+        self.assertNotContains(response, 'Older synthetic activity')
+        for name in expected_names:
+            self.assertContains(response, name)
+
+    def test_display_name_uses_loaded_missing_profile_without_query(self):
+        from crm.services.employee_profiles import employee_display_name
+
+        actor = get_user_model()(username='audit-no-profile', first_name='Missing', last_name='Profile')
+        get_user_model().objects.bulk_create([actor])
+        actor = get_user_model().objects.select_related('employee_profile').get(pk=actor.pk)
+        cache.clear()
+        with self.assertNumQueries(0):
+            self.assertEqual(employee_display_name(actor), 'Missing Profile')
+            self.assertEqual(employee_display_name(None), 'System')
+
     def test_sparse_linked_and_local_orders_have_no_hidden_query_growth(self):
         OrderLifecycle.objects.all().delete()
         Invoice.objects.filter(order=self.order).delete()

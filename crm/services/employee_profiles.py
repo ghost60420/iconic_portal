@@ -19,8 +19,10 @@ from crm.services.operations_permissions import (
 def employee_display_name(user):
     if not user:
         return "System"
-    cached_profile = getattr(getattr(user, "_state", None), "fields_cache", {}).get("employee_profile")
-    if cached_profile is not None or getattr(user, "_crm_permissions_prepared", False):
+    fields_cache = getattr(getattr(user, "_state", None), "fields_cache", {})
+    cached_profile = fields_cache.get("employee_profile")
+    # A joined missing profile is already known; do not query it again per actor.
+    if "employee_profile" in fields_cache or getattr(user, "_crm_permissions_prepared", False):
         display_name = cached_profile.display_name if cached_profile else ""
         profile_full_name = cached_profile.full_name if cached_profile else ""
     else:

@@ -10585,7 +10585,7 @@ def production_detail(request, pk):
         "comments": comments,
         "record_audit_history": list(
             CRMAuditLog.objects.filter(module="production", record_id=str(order.pk))
-            .select_related("actor")
+            .select_related("actor__employee_profile")
             .order_by("-created_at", "-id")[:12]
         ) if load("activity") else [],
         **inventory_context,
