@@ -1,0 +1,13 @@
+{% load crm_groups %}
+{% if widget == "finance" %}{% include "crm/dashboard/_financial_summary.html" %}
+{% elif widget == "team" %}{% include "crm/dashboard/_team_summary.html" %}
+{% elif widget == "production" %}
+  {% if production_rows != None %}{% include "crm/dashboard/_production_summary.html" %}{% endif %}
+  {% if shipment_rows != None %}<h3>Shipping status</h3><ul class="step4-list">{% for row in shipment_rows %}<li><span>{{ row.status|title }}</span><strong>{{ row.count }}</strong></li>{% empty %}<li>No shipments recorded.</li>{% endfor %}</ul><a href="{% url 'shipment_list' %}">Open shipping →</a>{% endif %}
+{% elif widget == "sales" %}
+  <div class="step4-two-column">{% if lead_rows != None %}<section><h3>Lead status</h3><ul class="step4-list">{% for row in lead_rows %}<li><span>{{ row.lead_status|default:"Unassigned" }}</span><strong>{{ row.count }}</strong></li>{% empty %}<li>No permitted leads.</li>{% endfor %}</ul><a href="{% url 'leads_list' %}">Open leads →</a></section>{% endif %}
+  {% if opportunity_rows != None %}<section><h3>Opportunity stages</h3><ul class="step4-list">{% for row in opportunity_rows %}<li><span>{{ row.stage }}</span><strong>{{ row.count }}</strong></li>{% empty %}<li>No permitted opportunities.</li>{% endfor %}</ul><a href="{% url 'opportunities_list' %}">Open opportunities →</a></section>{% endif %}</div>
+{% elif widget == "personal" %}
+  <nav class="step4-personal-tabs" aria-label="Personal records"><button type="button" data-personal-tab="filters">Saved filters</button><button type="button" data-personal-tab="favorites">Favorites</button><button type="button" data-personal-tab="recent">Recently viewed</button></nav>
+  <ul class="step4-list">{% if personal_section == "filters" %}{% for row in saved_filters %}<li><a href="{{ row.target_url }}">{{ row.name }}</a><span>{{ row.module }}</span></li>{% empty %}<li>No saved filters.</li>{% endfor %}{% else %}{% for row in personal_records %}<li><a href="{{ row.target_url }}">{{ row.record_label }}</a></li>{% empty %}<li>No permitted {{ personal_section }} records.</li>{% endfor %}{% endif %}</ul>
+{% endif %}

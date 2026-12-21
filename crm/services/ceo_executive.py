@@ -35,6 +35,93 @@ ACTIVE_PRODUCTION_STATUSES = {
 PROFIT_EXPENSE_TYPES = {"COGS", "EXPENSE", "TAX", "OTHER"}
 
 
+def modern_financial_summary(user, *, today, start_date=None, end_date=None):
+    """Bounded native-currency presentation of existing invoices and posted GL.
+
+    No currency conversion, synthetic balance, new posting or change to P&L.
+    Unassigned legacy invoice regions stay unassigned, never inferred from money.
+    """
+    from crm.services.financial_permissions import accessible_financial_sides, scope_invoices_for_user
+    from crm.services.financial_reporting import _line_scope, ReportFilters
+    from crm.services.historical_dates import with_invoice_reporting_date
+
+    sides = accessible_financial_sides(user)
+    month_start = start_date or today.replace(day=1)
+    period_end = end_date or today
+    invoices = with_invoice_reporting_date(scope_invoices_for_user(
+        Invoice.objects.filter(is_archived=False).exclude(status="cancelled"), user))
+    monthly = Q(_invoice_reporting_date__range=(month_start, period_end), status__in=("sent", "partial", "paid"))
+    rows = invoices.values("invoice_region", "currency").annotate(
+        sales=Sum("total_amount", filter=monthly),
+        invoice_count=Count("id", filter=monthly),
+        outstanding=Sum(F("total_amount") - F("paid_amount"), filter=Q(total_amount__gt=F("paid_amount"))),
+    ).order_by()
+    countries = {side: {"side": side, "name": {"CA": "Canada", "BD": "Bangladesh"}[side], "rows": {}} for side in ("CA", "BD") if side in sides}
+    unassigned = {"side": "", "name": "Unassigned historical region", "rows": {}}
+    for row in rows:
+        currency = row["currency"]
+        if currency not in CURRENCIES:
+            continue
+        bucket = countries.get(row["invoice_region"], unassigned)
+        bucket["rows"][currency] = {"currency": currency, "sales": row["sales"] or Decimal("0"),
+            "invoice_count": row["invoice_count"], "outstanding": row["outstanding"] or Decimal("0"),
+            "revenue": None, "expenses": None}
+    lines = _line_scope(ReportFilters(start_date=month_start, end_date=period_end)).filter(journal__side__in=sides)
+    for row in lines.values("journal__side", "journal__currency").annotate(
+        revenue=Sum(F("native_credit") - F("native_debit"), filter=Q(account__account_type="REVENUE")),
+        expenses=Sum(F("native_debit") - F("native_credit"), filter=Q(account__account_type__in=("COGS", "OPERATING_EXPENSE", "OTHER_EXPENSE"))),
+    ).order_by():
+        currency = row["journal__currency"]
+        if currency not in CURRENCIES:
+            continue
+        record = countries[row["journal__side"]]["rows"].setdefault(currency,
+            {"currency": currency, "sales": Decimal("0"), "invoice_count": 0, "outstanding": Decimal("0")})
+        record.update(revenue=row["revenue"], expenses=row["expenses"])
+    output = list(countries.values())
+    if unassigned["rows"]:
+        output.append(unassigned)
+    for country in output:
+        country["rows"] = [country["rows"][currency] for currency in CURRENCIES if currency in country["rows"]]
+    return {"countries": output, "month_start": month_start, "period_end": period_end}
+
+
+def modern_production_summary(queryset, today):
+    from crm.services.production_operational_status import OPERATIONAL_ACTIVE_STATUSES, OPERATIONAL_STATUS_LABELS
+
+    rows = list(queryset.filter(is_archived=False).values("operational_status").annotate(
+        count=Count("id"),
+        late=Count("id", filter=Q(bulk_deadline__lt=today, operational_status__in=OPERATIONAL_ACTIVE_STATUSES)
+            & ~Q(status__in=("done", "closed_won", "closed_lost", "cancelled"))),
+    ).order_by("operational_status"))
+    total = sum(row["count"] for row in rows)
+    for row in rows:
+        row["label"] = OPERATIONAL_STATUS_LABELS.get(row["operational_status"], row["operational_status"].replace("_", " ").title())
+        row["percent"] = round(100 * row["count"] / total) if total else 0
+    return {"production_rows": rows, "production_total": total, "production_late": sum(row["late"] for row in rows)}
+
+
+def modern_team_summary(today):
+    """Read existing lead assignment and conversion states; no revenue attribution."""
+    from crm.models import Lead
+    from django.db.models.functions import Coalesce, NullIf
+    from django.db.models import Value
+
+    return list(Lead.objects.filter(is_archived=False, assigned_to__isnull=False,
+        created_date__range=(today.replace(day=1), today)).annotate(
+            employee_label=Coalesce(NullIf("assigned_to__employee_profile__display_name", Value("")), "assigned_to__username"))
+        .values("assigned_to_id", "employee_label", "market").annotate(
+            leads=Count("id"), converted=Count("id", filter=Q(lead_status="Converted")))
+        .order_by("-leads", "assigned_to_id", "market")[:10])
+
+
+def build_modern_ceo_context(user, *, today):
+    from crm.services.operations_dashboard import _approval_summary
+
+    return {**modern_financial_summary(user, today=today),
+            **modern_production_summary(ProductionOrder.objects.all(), today),
+            "approvals": _approval_summary(user), "team_rows": modern_team_summary(today)}
+
+
 def _decimal(value):
     return value if isinstance(value, Decimal) else Decimal(str(value or 0))
 

@@ -8,6 +8,12 @@ except Exception:
 register = template.Library()
 
 
+@register.simple_tag(takes_context=True)
+def crm_view_selector(context):
+    from crm.services.operations_dashboard import dashboard_view_state
+    return dashboard_view_state(context["request"])
+
+
 def _norm(s):
     return (s or "").strip().lower()
 

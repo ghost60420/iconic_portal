@@ -11,6 +11,7 @@
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link rel="stylesheet" href="{% static 'crm/people.css' %}">
   <link rel="stylesheet" href="{% static 'crm/operations_control.css' %}">
+  <link rel="stylesheet" href="{% static 'crm/dashboard_views.css' %}?v=step4-1">
 
   <style>
     :root{
@@ -663,7 +664,19 @@
     {% with current_url=request.resolver_match.url_name can_leads=request.user|can_access:"can_leads" can_opps=request.user|can_access:"can_opportunities" can_customers=request.user|can_access:"can_customers" can_costing=request.user|can_access:"can_costing" can_internal=request.user|can_access:"can_view_internal_costing" can_production=request.user|can_access:"can_production" can_shipping=request.user|can_access:"can_shipping" can_inventory=request.user|can_access:"can_inventory" can_calendar=request.user|can_access:"can_calendar" can_ai_tools=request.user|can_access:"can_ai" can_marketing_tools=request.user|can_access:"can_marketing" can_whatsapp_tools=request.user|can_access:"can_whatsapp" can_ceo_tools=request.user|can_access:"can_view_ceo_tools" can_acc_ca=request.user|can_access:"can_accounting_ca" can_acc_bd=request.user|can_access:"can_accounting_bd" %}
     <div class="crm-topbar">
 
-      <nav class="crm-main-nav" aria-label="CRM navigation">
+      {% crm_view_selector as view_selector %}
+      {% if view_selector.crm_views %}
+      <form method="get" action="{% url 'main_dashboard' %}" class="step4-view-selector" aria-label="Choose CRM view">
+        <label for="step4-view-select">Workspace</label>
+        <select name="view" id="step4-view-select">
+          {% for option in view_selector.crm_views %}<option value="{{ option.key }}" {% if option.key == view_selector.crm_selected_view %}selected{% endif %}>{{ option.label }}</option>{% endfor %}
+        </select>
+        <button type="submit">Open</button>
+      </form>
+      {% endif %}
+      <button type="button" class="step4-nav-toggle" aria-controls="step4-module-nav" aria-expanded="false">CRM modules <span aria-hidden="true">☰</span></button>
+      <noscript><style>#step4-module-nav{display:flex!important;flex-wrap:wrap!important}</style></noscript>
+      <nav id="step4-module-nav" class="crm-main-nav" aria-label="CRM navigation">
         {% if main_dash_url %}
           <a href="{{ main_dash_url }}" class="crm-nav-item primary {% if current_url == 'main_dashboard' %}active{% endif %}"><span>🏠</span><strong>CRM</strong></a>
         {% elif leads_url %}
@@ -926,6 +939,7 @@
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
   <script defer src="{% static 'crm/operations_search.js' %}"></script>
+  <script defer src="{% static 'crm/dashboard_views.js' %}?v=step4-2"></script>
   <script src="{% static 'crm/chatter_mentions.js' %}" defer></script>
   <script>
     document.addEventListener("click", async function (event) {

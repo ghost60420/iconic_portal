@@ -79,20 +79,16 @@ class MainDashboardTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "crm/main_dashboard.html")
         self.assertContains(response, "CRM Dashboard")
-        self.assertIn("primary_kpis", response.context)
-        primary_kpi_titles = [card["title"] for card in response.context["primary_kpis"]]
-        self.assertEqual(len(response.context["primary_kpis"]), 6)
-        self.assertIn("Awaiting Payment Orders", primary_kpi_titles)
-        self.assertNotIn("Monthly Profit", primary_kpi_titles)
-        self.assertIn("finance_summary_cards", response.context)
-        self.assertIn("dashboard_alerts", response.context)
-        self.assertIn("recent_leads", response.context)
-        self.assertIn("action_recommendations", response.context)
+        self.assertEqual(response.context["view"], "classic")
+        self.assertIn("actions", response.context)
+        self.assertIn("approvals", response.context)
+        self.assertIn("widgets", response.context)
+        self.assertContains(response, "Classic widgets")
+        self.assertContains(response, "data-widget-url=")
+        self.assertNotContains(response, "Monthly Profit")
+        self.assertNotIn("chart_data", response.context)
 
-        chart_data = response.context["chart_data"]
-        self.assertIn("lead_fit_labels", chart_data)
-        self.assertNotIn("monthly_profit_labels", chart_data)
-        self.assertIn("invoice_status_labels", chart_data)
+        self.assertContains(response, "Advanced dashboards & tools")
 
 
 @override_settings(FINANCIAL_CORE_REPORTING_ACTIVE=False)

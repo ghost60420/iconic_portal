@@ -198,6 +198,11 @@ DASHBOARD_WIDGETS = (
     ("favorites", "Favorites"),
     ("recent", "Recently viewed"),
     ("saved_filters", "Saved filters"),
+    ("sales", "Sales overview"),
+    ("production", "Production & shipping"),
+    ("finance", "Financial overview"),
+    ("team", "Sales team KPI"),
+    ("personal", "Favorites & recent work"),
 )
 
 
@@ -380,7 +385,7 @@ def dashboard_personalization(user):
     }
 
 
-def visible_personal_records(user, queryset, *, limit=10):
+def visible_personal_records(user, queryset, *, limit=10, batch=False):
     key_by_label = {config.record_type: key for key, config in RECORD_CONFIGS.items()}
     candidates = list(queryset[: max(limit * 2, 20)])
     ids_by_key = {}
@@ -389,14 +394,21 @@ def visible_personal_records(user, queryset, *, limit=10):
         if key:
             ids_by_key.setdefault(key, []).append(item.object_id)
     permitted = set()
+    permission_queries = []
     for key, object_ids in ids_by_key.items():
         config = RECORD_CONFIGS[key]
         if not can_access_operations_module(user, config.module):
             continue
-        permitted.update(
-            (key, object_id)
-            for object_id in _base_queryset(config, user).filter(pk__in=object_ids).values_list("pk", flat=True)
-        )
+        scoped = _base_queryset(config, user).filter(pk__in=object_ids)
+        if batch:
+            from django.db.models import CharField, Value
+            permission_queries.append(scoped.order_by().annotate(
+                dashboard_record_key=Value(key, output_field=CharField())
+            ).values_list("dashboard_record_key", "pk"))
+        else:
+            permitted.update((key, object_id) for object_id in scoped.values_list("pk", flat=True))
+    if permission_queries:
+        permitted.update(permission_queries[0].union(*permission_queries[1:], all=True))
     return [item for item in candidates if (key_by_label.get(item.record_type), item.object_id) in permitted][:limit]
 
 

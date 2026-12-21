@@ -9,7 +9,8 @@
     const hidden = new Set(hiddenNode ? JSON.parse(hiddenNode.textContent || "[]") : []);
     const widget = function (key) { return root.querySelector('[data-dashboard-widget="' + key + '"]'); };
 
-    savedOrder.slice().reverse().forEach(function (key) {
+    // Step 4 applies the saved order server-side inside its widget section.
+    if (!root.hasAttribute("data-dashboard-server-order")) savedOrder.slice().reverse().forEach(function (key) {
       const item = widget(key);
       const anchor = root.querySelector(".dashboard-topbar");
       if (item && anchor) anchor.insertAdjacentElement("afterend", item);
@@ -44,8 +45,9 @@
     const save = document.querySelector("[data-save-dashboard-layout]");
     if (save) save.addEventListener("click", async function () {
       const csrfMatch = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+      const visibleKeys = new Set(Array.from(document.querySelectorAll("[data-widget-visibility]")).map(input => input.value));
       const payload = {
-        hidden: Array.from(document.querySelectorAll("[data-widget-visibility]:not(:checked)")).map(function (input) { return input.value; }),
+        hidden: [...Array.from(hidden).filter(key => !visibleKeys.has(key)), ...Array.from(document.querySelectorAll("[data-widget-visibility]:not(:checked)")).map(function (input) { return input.value; })],
         order: Array.from(root.querySelectorAll("[data-dashboard-widget]")).map(function (item) { return item.dataset.dashboardWidget; })
       };
       const response = await fetch(save.dataset.url, {

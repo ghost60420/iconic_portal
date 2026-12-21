@@ -243,3 +243,206 @@ def operations_dashboard_context(user, *, today=None):
         "operations_pending_approvals": pending_approvals[:12],
         "operations_metric_cards": metric_cards,
     }
+
+
+def dashboard_view_state(request):
+    """Session preference, like notification filters; never an access grant."""
+    from crm.templatetags.crm_groups import can_access
+    from crm.services.restricted_production import is_restricted_production_user
+
+    user = request.user
+    if not user.is_authenticated or is_restricted_production_user(user):
+        return {"crm_views": [], "crm_selected_view": "classic"}
+    views = []
+    if can_access(user, "can_view_ceo_tools"):
+        views.append({"key": "ceo", "label": "CEO View"})
+    views.extend([{"key": "daily", "label": "Daily Operations View"},
+                  {"key": "classic", "label": "Classic View"}])
+    selected = request.session.get("crm_selected_view", "classic")
+    if selected not in {item["key"] for item in views}:
+        selected = "classic"
+    return {"crm_views": views, "crm_selected_view": selected}
+
+
+def daily_action_cards(user):
+    """The same flag, approval and finance rules as the linked existing views."""
+    from crm.templatetags.crm_groups import can_access
+    from crm.services.financial_permissions import can_submit_finance_operation
+    from crm.services.invoice_state import can_manage_invoices
+    from crm.services.operations_permissions import can_release_production, operations_group_names
+
+    write = "read only" not in operations_group_names(user)
+    costing = can_access(user, "can_costing") and can_access(user, "can_view_internal_costing")
+    lead = can_access(user, "can_leads")
+    opportunities = can_access(user, "can_opportunities")
+    cards = [
+        ("lead", "New Lead", "Capture a new customer enquiry.", "lead_add", (), lead and write),
+        ("customers", "Customers", "Open customer records and conversations.", "customers_list", (), can_access(user, "can_customers")),
+        ("opportunities", "Opportunities", "Work your active sales pipeline.", "opportunities_list", (), opportunities),
+        ("quotation", "Create Quotation", "Prepare pricing in the existing costing workflow.", "cost_sheet_create", (), costing and write),
+        ("invoice", "Create Invoice", "Use an approved quotation or create an invoice.", "invoice_add" if can_manage_invoices(user) else "cost_sheet_list", (), write and (can_manage_invoices(user) or (costing and has_operations_role(user, "Sales", "Sales Manager")))),
+        ("payment", "Receive Money", "Choose an invoice in the Financial Center.", "finance_operations_center", (), write and can_submit_finance_operation(user, "CUSTOMER_PAYMENT")),
+        ("release", "Move to Production", "Open an opportunity and check its production readiness.", "opportunities_list", (), opportunities and write and can_release_production(user)),
+        ("production", "Production Updates", "Review and update your permitted orders.", "production_list", (), can_access(user, "can_production")),
+        ("shipping", "Shipping", "Review shipments and delivery updates.", "shipment_list", (), can_access(user, "can_shipping")),
+        ("tasks", "My Tasks", "Review open work on your assigned records.", "", (), lead or opportunities),
+        ("followups", "Pending Follow-ups", "Contact leads that need your attention.", "", (), lead),
+    ]
+    return [{"key": key, "title": title, "description": description,
+             "url": reverse(route, args=args) if route else "#step4-" + key}
+            for key, title, description, route, args, allowed in cards if allowed]
+
+
+def _daily_work(user, today):
+    from crm.models import LeadTask, Opportunity, OpportunityTask
+    from crm.services.employee_identity import employee_lead_ownership_q, employee_owner_values
+    from crm.services.operations_permissions import scope_sales_opportunities, scope_production_orders
+    from crm.templatetags.crm_groups import can_access
+
+    result = {"followups": [], "tasks": [], "assigned_orders": []}
+    task_owner = Q()
+    for value in employee_owner_values(user):
+        task_owner |= Q(assigned_to__iexact=value)
+    # Empty identity must never turn into an unrestricted task query.
+    task_owner = task_owner if task_owner else Q(pk__in=[])
+    if can_access(user, "can_leads"):
+        leads = scope_sales_leads(Lead.objects.filter(is_archived=False), user)
+        personal = leads.filter(employee_lead_ownership_q(user))
+        result["followups"] = list(personal.filter(
+            Q(next_followup__lte=today) | Q(next_follow_up_date__lte=today)
+        ).exclude(lead_status__in=("Lost", "Unqualified", "Converted"))
+            .only("id", "lead_id", "account_brand", "next_followup", "next_follow_up_date")
+            .order_by("next_followup", "id")[:8])
+        result["tasks"].extend({"title": task.title, "date": task.due_date,
+            "url": reverse("lead_detail", args=[task.lead_id])}
+            for task in LeadTask.objects.filter(task_owner, lead__in=leads)
+            .exclude(status="Done").only("title", "due_date", "lead_id").order_by("due_date", "id")[:8])
+    if can_access(user, "can_opportunities"):
+        opportunities = scope_sales_opportunities(Opportunity.objects.filter(is_archived=False), user)
+        result["tasks"].extend({"title": task.title, "date": task.due_date,
+            "url": reverse("opportunity_detail", args=[task.opportunity_id])}
+            for task in OpportunityTask.objects.filter(task_owner, opportunity__in=opportunities)
+            .exclude(status="Done").only("title", "due_date", "opportunity_id").order_by("due_date", "id")[:8])
+    if can_access(user, "can_production"):
+        result["assigned_orders"] = list(scope_production_orders(
+            ProductionOrder.objects.filter(is_archived=False, assigned_production_manager=user), user)
+            .exclude(operational_status__in=("shipped", "cancelled"))
+            .only("id", "order_code", "title", "bulk_deadline", "operational_status")
+            .order_by("bulk_deadline", "id")[:8])
+    result["tasks"].sort(key=lambda item: (item["date"] is None, item["date"] or today, item["title"]))
+    result["tasks"] = result["tasks"][:12]
+    return result
+
+
+def _approval_summary(user):
+    from crm.models import FinanceOperation
+    from crm.services.ceo_approval_queue import count_ceo_approval_queue_items
+    from crm.services.financial_permissions import can_view_finance_approval_center, scope_finance_operations_for_approval
+    from crm.templatetags.crm_groups import can_access
+
+    rows = []
+    if can_access(user, "can_view_ceo_tools"):
+        rows.append({"title": "Quotation approvals", "count": count_ceo_approval_queue_items(),
+                     "url": reverse("ceo_quotation_approval_queue")})
+    if can_view_finance_approval_center(user):
+        count = scope_finance_operations_for_approval(FinanceOperation.objects.all(), user).filter(
+            state__in=(FinanceOperation.STATE_PENDING, FinanceOperation.STATE_EVIDENCE_REQUIRED)).count()
+        rows.append({"title": "Finance review", "count": count, "url": reverse("finance_approval_center")})
+    return rows
+
+
+def permitted_dashboard_widgets(user):
+    from crm.templatetags.crm_groups import can_access
+    from crm.services.financial_permissions import can_view_financial_core
+
+    widgets = [
+        ("sales", "Sales overview", "Lead, opportunity and follow-up details", can_access(user, "can_leads") or can_access(user, "can_opportunities")),
+        ("production", "Production & shipping", "Progress, deadlines and shipment status", can_access(user, "can_production") or can_access(user, "can_shipping")),
+        ("finance", "Financial overview", "Separate country and currency figures", can_view_financial_core(user)),
+        ("team", "Sales team KPI", "Assigned leads and conversions this month", can_access(user, "can_view_ceo_tools")),
+        ("personal", "Favorites & recent work", "Your existing saved records and filters", True),
+    ]
+    return [{"key": key, "title": title, "description": description} for key, title, description, allowed in widgets if allowed]
+
+
+def modern_dashboard_context(user, view, *, request=None):
+    from crm.services.ceo_executive import build_modern_ceo_context
+
+    today = timezone.localdate()
+    context = {"today": today, "view": view, "actions": daily_action_cards(user)}
+    if view != "daily":
+        for action in context["actions"]:
+            if action["url"].startswith("#"):
+                action["url"] = reverse("main_dashboard") + "?view=daily"
+    if view == "ceo":
+        context.update(build_modern_ceo_context(user, today=today))
+    elif view == "daily":
+        context.update(_daily_work(user, today))
+        # Approval details remain one click away; Classic keeps live counts visible.
+    else:
+        context["approvals"] = _approval_summary(user)
+        context["widgets"] = permitted_dashboard_widgets(user)
+        from crm.models import UserDashboardPreference
+        from crm.services.operations_permissions import ROLE_CEO
+        fixed = user.is_superuser or has_operations_role(user, ROLE_CEO, "Read Only")
+        preference = None if fixed else UserDashboardPreference.objects.filter(user=user).first()
+        hidden = preference.hidden_widgets if preference else []
+        order = preference.widget_order if preference else []
+        context.update(dashboard_layout_fixed=fixed, dashboard_hidden_widgets=hidden,
+                       dashboard_widget_order=order)
+        context["widgets"].sort(key=lambda row: order.index(row["key"]) if row["key"] in order else len(order))
+        if request is not None:
+            from crm.views import _dashboard_period_from_request
+            from urllib.parse import urlencode
+            days, start, end, _, _, label, filters = _dashboard_period_from_request(request, today)
+            context.update(period_days=days, period_label=label, filter_values=filters,
+                widget_range_query=urlencode({"date_from": start.isoformat(), "date_to": end.isoformat()}))
+    return context
+
+
+def classic_widget_context(user, widget, params):
+    """Server-side allowlist for lazy widgets on the existing dashboard route."""
+    from django.core.exceptions import PermissionDenied
+    from crm.models import Opportunity, SavedFilter
+    from crm.services.ceo_executive import modern_financial_summary, modern_production_summary, modern_team_summary
+    from crm.services.operations_permissions import scope_sales_opportunities, scope_production_orders
+    from crm.templatetags.crm_groups import can_access
+
+    if widget not in {row["key"] for row in permitted_dashboard_widgets(user)}:
+        raise PermissionDenied("This dashboard widget is not available to your account.")
+    today = timezone.localdate()
+    context = {"widget": widget, "today": today}
+    if widget == "finance":
+        from types import SimpleNamespace
+        from crm.views import _dashboard_period_from_request
+        _, start, end, _, _, label, _ = _dashboard_period_from_request(SimpleNamespace(GET=params), today)
+        context.update(modern_financial_summary(user, today=today, start_date=start, end_date=end))
+        context["period_label"] = label
+    elif widget == "team":
+        context["team_rows"] = modern_team_summary(today)
+    elif widget == "production":
+        if can_access(user, "can_production"):
+            context.update(modern_production_summary(scope_production_orders(ProductionOrder.objects.all(), user), today))
+        if can_access(user, "can_shipping"):
+            context["shipment_rows"] = list(Shipment.objects.values("status").annotate(count=Count("id")).order_by("status"))
+    elif widget == "sales":
+        if can_access(user, "can_leads"):
+            context["lead_rows"] = list(scope_sales_leads(Lead.objects.filter(is_archived=False), user)
+                .values("lead_status").annotate(count=Count("id")).order_by("lead_status"))
+        if can_access(user, "can_opportunities"):
+            context["opportunity_rows"] = list(scope_sales_opportunities(Opportunity.objects.filter(is_archived=False), user)
+                .values("stage").annotate(count=Count("id")).order_by("stage"))
+    else:
+        # Existing tools resolve each record's permission before returning a link.
+        from crm.models import FavoriteRecord, RecentlyViewedRecord
+        from crm.services.platform_tools import visible_personal_records
+        section = params.get("records", "filters")
+        if section not in {"favorites", "recent", "filters"}:
+            raise PermissionDenied("Unknown personal widget.")
+        context["personal_section"] = section
+        if section == "filters":
+            context["saved_filters"] = list(SavedFilter.objects.filter(user=user)[:10])
+        else:
+            model = FavoriteRecord if section == "favorites" else RecentlyViewedRecord
+            context["personal_records"] = visible_personal_records(user, model.objects.filter(user=user), limit=10, batch=True)
+    return context

@@ -1,0 +1,3 @@
+<div class="step4-actions">
+{% for action in actions %}<a href="{{ action.url }}" class="step4-action" data-action="{{ action.key }}"><svg aria-hidden="true"><use href="#step4-icon-{{ action.key }}"></use></svg><h3>{{ action.title }}</h3><p>{{ action.description }}</p><span>Open <span aria-hidden="true">↗</span></span></a>{% empty %}<p class="step4-empty">Your account has no daily transaction actions. Use your permitted navigation above.</p>{% endfor %}
+</div>
