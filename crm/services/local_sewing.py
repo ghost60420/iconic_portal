@@ -229,10 +229,8 @@ def summarize_canada_export_orders(queryset=None):
     )
 
 
-def summarize_production_business_models(queryset=None):
-    """Aggregate local sewing and Canada export KPIs in one database query."""
-    queryset = queryset if queryset is not None else ProductionOrder.objects.all()
-    queryset = queryset.filter(is_archived=False)
+def production_business_aggregates():
+    """Shared expressions for standalone and batched executive summaries."""
     money_field = DecimalField(max_digits=24, decimal_places=4)
     revenue_expression = ExpressionWrapper(
         F("qty_total") * F("sewing_charge_per_piece_bdt"),
@@ -257,7 +255,7 @@ def summarize_production_business_models(queryset=None):
     )
     cost_filter = local_filter & Q(sewing_cost_per_piece_bdt__gt=0)
     export_filter = Q(order_type__in=CANADA_EXPORT_ORDER_TYPES)
-    totals = queryset.aggregate(
+    return dict(
         order_count=Count("id", filter=local_filter),
         in_progress_count=Count("id", filter=local_filter & ~inactive_filter),
         completed_count=Count("id", filter=completed_filter),
@@ -297,6 +295,12 @@ def summarize_production_business_models(queryset=None):
         ),
         **_workflow_count_aggregates(),
     )
+
+def summarize_production_business_models(queryset=None, *, totals=None):
+    """Use the same calculations for standalone and batched summary reads."""
+    if totals is None:
+        queryset = queryset if queryset is not None else ProductionOrder.objects.all()
+        totals = queryset.filter(is_archived=False).aggregate(**production_business_aggregates())
     revenue = _money(totals["revenue"])
     cost = _money(totals["cost"])
     costed_revenue = _money(totals["costed_revenue"])

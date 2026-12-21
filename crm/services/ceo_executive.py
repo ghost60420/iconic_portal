@@ -2,13 +2,11 @@ from collections import defaultdict
 from decimal import Decimal
 
 from django.db import connection
-from django.db.models import Count, F, Q, Sum
+from django.db.models import Count, F, Q, Sum, Value
 from django.utils import timezone
 
-from crm.models import AccountingEntry, Invoice, ProductionOrder, Shipment
-from crm.services.ceo_approval_queue import count_ceo_approval_queue_items
+from crm.models import AccountingEntry, Invoice, ProductionOrder, QuickCosting, Shipment
 from crm.services.ceo_briefing_metrics import (
-    invoice_balance_totals_by_currency,
     open_invoice_balance_queryset,
 )
 from crm.services.opportunity_stage_audit import build_workflow_integrity_dashboard_metrics
@@ -257,11 +255,8 @@ def _revenue_profit_by_currency(month_start, today):
     return revenue, profit
 
 
-def _cash_revenue_profit_by_currency(month_start, today):
-    cash = defaultdict(Decimal)
-    revenue = defaultdict(Decimal)
-    expenses = defaultdict(Decimal)
-    rows = (
+def _cash_summary_queryset(month_start, today):
+    return (
         AccountingEntry.objects.exclude(main_type="TRANSFER")
         .exclude(status__iexact="CANCELLED")
         .values("currency", "direction", "main_type")
@@ -273,6 +268,13 @@ def _cash_revenue_profit_by_currency(month_start, today):
             ),
         )
     )
+
+def _cash_revenue_profit_by_currency(month_start, today, *, rows=None):
+    cash = defaultdict(Decimal)
+    revenue = defaultdict(Decimal)
+    expenses = defaultdict(Decimal)
+    if rows is None:
+        rows = _cash_summary_queryset(month_start, today)
     for row in rows:
         currency = (row.get("currency") or "").upper()
         if currency not in CURRENCIES:
@@ -292,27 +294,67 @@ def _cash_revenue_profit_by_currency(month_start, today):
     return cash, revenue, profit
 
 
+def quick_revision_aggregates():
+    return {
+        "total_active_revisions": Count("id", filter=~Q(status__in=QuickCosting.INACTIVE_REPORTING_STATUSES)),
+        "superseded_revisions": Count("id", filter=Q(status=QuickCosting.STATUS_SUPERSEDED)),
+        "recalled_revisions": Count("id", filter=Q(status=QuickCosting.STATUS_RECALLED)),
+    }
+
+
+def _executive_summary_rows(today, month_start, live_invoices):
+    """Batch independent display summaries; retain existing scopes and formulas.
+
+    Reuses the existing SQLite display adapter. There is no shared result cache,
+    permission change, write, or join between independently aggregated balances.
+    """
+    import json
+    from crm.services.ceo_approval_queue import build_ceo_approval_queue_querysets
+    from crm.services.local_sewing import production_business_aggregates
+    from crm.services.platform_tools import display_rows_subquery, display_values, display_rows
+
+    def aggregate_rows(queryset, expressions):
+        return queryset.order_by().values(_summary=Value(1)).annotate(**expressions).values(*expressions)
+
+    approvals = build_ceo_approval_queue_querysets()
+    querysets = {
+        "ar": open_invoice_balance_queryset(live_invoices).values("currency").annotate(amount=Sum("briefing_balance")),
+        "ap": AccountingEntry.objects.filter(direction=AccountingEntry.DIR_OUT).exclude(main_type="TRANSFER")
+            .exclude(Q(status__iexact="PAID") | Q(status__iexact="CANCELLED") | Q(status__iexact="VOID"))
+            .values("currency").annotate(amount=Sum("amount_original")),
+        "cash": _cash_summary_queryset(month_start, today),
+        "advanced_approvals": aggregate_rows(approvals.advanced_qs, {"count": Count("pk")}),
+        "quick_approvals": aggregate_rows(approvals.quick_qs, {"count": Count("pk")}),
+        "business": aggregate_rows(ProductionOrder.objects.filter(is_archived=False), production_business_aggregates()),
+        "revisions": aggregate_rows(QuickCosting.objects.all(), quick_revision_aggregates()),
+        "shipments": Shipment.objects.filter(ship_date__gte=today).exclude(status__in=["delivered", "cancelled"])
+            .select_related("order", "customer").order_by("ship_date", "id")[:8],
+    }
+    compiler = Invoice.objects.all().query.get_compiler(connection=connection)
+    fragments, params = [], []
+    for name, queryset in querysets.items():
+        fields = None if name == "shipments" else list(queryset.query.selected)
+        sql, arguments = compiler.compile(display_rows_subquery(queryset, values=fields))
+        fragments.append(sql)
+        params.extend(arguments)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT " + ", ".join(fragments), params)
+        payloads = cursor.fetchone()
+    return {name: (display_rows(json.loads(payload), Shipment) if name == "shipments"
+                   else display_values(json.loads(payload), querysets[name]))
+            for name, payload in zip(querysets, payloads)}
+
+
 def build_ceo_executive_context():
     today = timezone.localdate()
     month_start = today.replace(day=1)
     live_invoices = Invoice.objects.filter(is_archived=False).exclude(status="cancelled")
 
     sales_kpis = build_ceo_sales_kpis(today)
-    outstanding_ar = {
-        row["currency"]: row["amount"]
-        for row in invoice_balance_totals_by_currency(open_invoice_balance_queryset(live_invoices))
-    }
-    outstanding_ap = _sum_by_currency(
-        AccountingEntry.objects.filter(direction=AccountingEntry.DIR_OUT)
-        .exclude(main_type="TRANSFER")
-        .exclude(
-            Q(status__iexact="PAID")
-            | Q(status__iexact="CANCELLED")
-            | Q(status__iexact="VOID")
-        ),
-        "amount_original",
-    )
-    current_cash, revenue, profit = _cash_revenue_profit_by_currency(month_start, today)
+    summary = _executive_summary_rows(today, month_start, live_invoices)
+    outstanding_ar = {(row["currency"] or "CAD").upper(): row["amount"] for row in summary["ar"]}
+    outstanding_ap = {row["currency"]: row["amount"] for row in summary["ap"] if row["currency"] in CURRENCIES}
+    current_cash, revenue, profit = _cash_revenue_profit_by_currency(month_start, today, rows=summary["cash"])
 
     production_groups, broken_production_states = _production_groups_and_broken_count(today)
     workflow_integrity_metrics = build_workflow_integrity_dashboard_metrics()
@@ -320,7 +362,7 @@ def build_ceo_executive_context():
         key: sum(int(row[key] or 0) for row in production_groups)
         for key in ("total", "active", "late")
     }
-    pending_approvals = count_ceo_approval_queue_items()
+    pending_approvals = sum(summary[key][0]["count"] for key in ("advanced_approvals", "quick_approvals"))
 
     top_production_managers = [
         {
@@ -334,14 +376,14 @@ def build_ceo_executive_context():
         )[:5]
     ]
 
-    upcoming_shipments = list(
-        Shipment.objects.filter(ship_date__gte=today)
-        .exclude(status__in=["delivered", "cancelled"])
-        .select_related("order", "customer")
-        .order_by("ship_date", "id")[:8]
-    )
+    upcoming_shipments = summary["shipments"]
+    from crm.services.local_sewing import summarize_production_business_models
+    production_business = summarize_production_business_models(totals=summary["business"][0])
 
     return {
+        **production_business,
+        "local_sewing_summary": production_business["local_sewing"],
+        "quick_revision_metrics": summary["revisions"][0],
         "today": today,
         "month_start": month_start,
         "today_sales": sales_kpis["today_sales"],

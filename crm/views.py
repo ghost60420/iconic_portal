@@ -12855,17 +12855,8 @@ def _ceo_safe_inventory_snapshot(can_view_financials):
 
 def _quick_revision_metrics():
     try:
-        return {
-            "total_active_revisions": QuickCosting.objects.exclude(
-                status__in=QuickCosting.INACTIVE_REPORTING_STATUSES
-            ).count(),
-            "superseded_revisions": QuickCosting.objects.filter(
-                status=QuickCosting.STATUS_SUPERSEDED
-            ).count(),
-            "recalled_revisions": QuickCosting.objects.filter(
-                status=QuickCosting.STATUS_RECALLED
-            ).count(),
-        }
+        from crm.services.ceo_executive import quick_revision_aggregates
+        return QuickCosting.objects.aggregate(**quick_revision_aggregates())
     except (OperationalError, ProgrammingError):
         logger.exception("quick costing revision metrics unavailable")
         return {
@@ -12883,10 +12874,6 @@ def ceo_dashboard(request):
 
     started = perf_counter()
     context = build_ceo_executive_context()
-    production_business = summarize_production_business_models()
-    context.update(production_business)
-    context["local_sewing_summary"] = production_business["local_sewing"]
-    context["quick_revision_metrics"] = _quick_revision_metrics()
     context["executive_money_cards"] = [
         ("Today's Sales Value", context["today_sales"]),
         ("Monthly Sales Value", context["monthly_sales"]),

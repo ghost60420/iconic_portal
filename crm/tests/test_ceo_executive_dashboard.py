@@ -223,6 +223,53 @@ class CEOExecutiveDashboardTests(TestCase):
         self.assertIn("legacy_test_records", context)
         self.assertIn("crm_integrity_status", context)
 
+    def test_full_request_cold_warm_and_growth_budget(self):
+        from django.core.cache import cache
+        from django.contrib.contenttypes.models import ContentType
+        counts = []
+        for grown in (False, True):
+            if grown:
+                for number in range(12):
+                    Invoice.objects.create(invoice_number=f"INV-GROW-{number}", customer=self.customer,
+                        opportunity=self.opportunity, total_amount=Decimal("10"), currency="CAD", status="sent",
+                        issue_date=self.today, due_date=self.today)
+            cache.clear()
+            ContentType.objects.clear_cache()
+            for temperature in ("cold", "warm"):
+                with CaptureQueriesContext(connection) as captured:
+                    response = self.client.get(reverse("ceo_dashboard"))
+                self.assertEqual(response.status_code, 200)
+                self.assertLessEqual(len(captured), 10, (grown, temperature, len(captured)))
+                self.assertContains(response, "Executive Customer")
+                counts.append(len(captured))
+        self.assertEqual(counts[:2], counts[2:])
+
+    def test_group_ceo_full_request_preserves_access_and_budget(self):
+        from django.contrib.auth.models import Group
+        from django.core.cache import cache
+        self.ceo.is_superuser = False
+        self.ceo.save(update_fields=["is_superuser"])
+        self.ceo.groups.add(Group.objects.get_or_create(name="CEO")[0])
+        cache.clear()
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(reverse("ceo_dashboard"))
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(len(queries), 10)
+
+    def test_batched_business_and_revision_summaries_match_standalone(self):
+        from crm.models import QuickCosting
+        from crm.services.local_sewing import summarize_production_business_models
+        from crm.services.ceo_approval_queue import count_ceo_approval_queue_items
+        from crm.views import _quick_revision_metrics
+        for status in (QuickCosting.STATUS_DRAFT, QuickCosting.STATUS_SUPERSEDED, QuickCosting.STATUS_RECALLED):
+            QuickCosting.objects.create(status=status)
+        context = build_ceo_executive_context()
+        standalone = summarize_production_business_models()
+        self.assertEqual(context["local_sewing_summary"], standalone["local_sewing"])
+        self.assertEqual(context["canada_export_revenue_rows"], standalone["canada_export_revenue_rows"])
+        self.assertEqual(context["quick_revision_metrics"], _quick_revision_metrics())
+        self.assertEqual(context["pending_ceo_approvals"], count_ceo_approval_queue_items())
+
     def test_context_builder_has_bounded_query_count(self):
         with CaptureQueriesContext(connection) as captured:
             build_ceo_executive_context()

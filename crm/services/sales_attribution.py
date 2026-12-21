@@ -1635,6 +1635,11 @@ def _ceo_invoice_kpis(queryset, *, today, month_start):
     identity_index = get_employee_identity_index()
     invoices = apply_invoice_reporting_date_filter(queryset, month_start, today).select_related(
         "customer",
+        "opportunity__lead__assigned_to",
+        "opportunity__assigned_to",
+        "order__opportunity__assigned_to",
+        "costing_header__opportunity__assigned_to",
+        "quick_costing__opportunity__assigned_to",
         "order__lead__assigned_to",
         "order__opportunity__lead__assigned_to",
         "costing_header__opportunity__lead__assigned_to",
