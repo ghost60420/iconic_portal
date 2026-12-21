@@ -452,6 +452,12 @@
       transform:translateX(0);
     }
 
+    @media (min-width: 769px){
+      /* The rightmost navigation flyouts must open into the viewport. */
+      #adminDropdown .crm-submenu-panel{left:auto;right:calc(100% + 10px)}
+      #adminDropdown .crm-submenu-panel::before{left:auto;right:-14px}
+    }
+
     .crm-dd-hint{
       font-size:11px;
       color:#e5e7eb;

@@ -1,3 +1,9 @@
+.production-detail.crm-production-bridge {
+  /* Stay inside the padded CRM container, including desktop scrollbar space. */
+  max-width: 100% !important;
+  overflow-wrap: anywhere;
+}
+
 .production-detail {
   width: min(1680px, calc(100vw - 40px));
   margin: 0 auto;
