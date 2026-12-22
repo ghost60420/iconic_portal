@@ -15,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_http_methods, require_POST
+from django.views.decorators.cache import never_cache
 
 from crm.forms_finance_operations import (
     CURRENCIES,
@@ -347,6 +348,87 @@ def _attach_document(operation, uploaded_file, *, actor, description):
     return document
 
 
+@never_cache
+def _bangladesh_center(request):
+    """Read-only overview/partials on the existing country-scoped Center route."""
+    from django.http import HttpResponseNotAllowed
+    from crm.services.financial_permissions import can_view_sensitive_financials, can_view_payroll_detail
+    from crm.services.financial_reporting import ReportFilters, bangladesh_center_summary, bangladesh_center_panel
+    if request.method not in ("GET", "HEAD"):
+        return HttpResponseNotAllowed(["GET", "HEAD"])
+    if "BD" not in accessible_financial_sides(request.user) or not can_view_sensitive_financials(request.user):
+        raise PermissionDenied("Bangladesh financial reporting is not available for your role.")
+    if request.GET.get("side", "").upper() != "BD":
+        raise Http404("Choose Bangladesh for this report.")
+    today = timezone.localdate()
+    try:
+        start = parse_date(request.GET.get("start", "")) or today.replace(day=1)
+        end = parse_date(request.GET.get("end", "")) or today
+    except ValueError:
+        raise Http404("Invalid reporting date.")
+    if start > end:
+        raise Http404("The start date must not follow the end date.")
+    currency = request.GET.get("currency", "BDT")
+    if currency not in ("BDT", "CAD", "USD"):
+        raise Http404("Unsupported currency.")
+    ids = {}
+    for name in ("account", "supplier", "order"):
+        raw = request.GET.get(name, "")
+        if raw and (not raw.isdigit() or len(raw) > 10 or int(raw) < 1):
+            raise Http404("Invalid filter.")
+        ids[name + "_id"] = int(raw) if raw else None
+    filters = ReportFilters(start_date=start, end_date=end, side="BD")
+    params = request.GET.copy()
+    params["side"] = "BD"
+    params["start"], params["end"], params["currency"] = start.isoformat(), end.isoformat(), currency
+    for key in ("bd_panel", "page"):
+        params.pop(key, None)
+    panel = request.GET.get("bd_panel", "")
+    names = (("categories", "Expense categories", "Existing categories and GL accounts; each ledger cost appears once."),
+             ("expenses", "Expense transactions", "Review posted costs and open the existing source or evidence controls."),
+             ("funding", "Canada funding history", "Track receipts separately from local sales. Intercompany posting remains disabled."),
+             ("production", "Production cost comparison", "Top 25 orders by recorded cost; estimates and actual ledger costs remain separate."),
+             ("suppliers", "Supplier outstanding balances", "Current unpaid approved bills, kept in their original currency."),
+             ("trend", "Monthly income & expenses", "Compare recorded local revenue, operating costs and production costs."),
+             ("legacy", "Legacy records & payroll", "Review unreconciled history separately; these amounts are not added to ledger totals."))
+    if panel:
+        if panel not in {key for key, _, _ in names}:
+            raise Http404("Unknown financial section.")
+        data = bangladesh_center_panel(panel, filters, currency, page=request.GET.get("page", 1), **ids)
+        if not can_view_payroll_detail(request.user):
+            data.pop("payroll", None)
+        data.update(currency=currency, filters=filters, bd_query=params.urlencode())
+        return render(request, "crm/finance_operations/_bd_panel.html", data)
+    summary = bangladesh_center_summary(filters, currency)
+    if not can_view_payroll_detail(request.user):
+        summary = [item for item in summary if item["label"] != "Staff salaries & payroll"]
+    labels = {
+        "expense": ("Record Business Expense", "Record a business cost and follow the existing approvals."),
+        "supplier-bill": ("Record Supplier Bill", "Record a bill before recording its payment."),
+        "supplier-payment": ("Record Supplier Payment", "Pay an existing supplier bill without recording the expense twice."),
+        "payroll": ("Record Staff Payroll", "Record payroll through the existing restricted approval workflow."),
+        "production-cost": ("Record Production Expense", "Link a direct cost to the relevant production order."),
+        "customer-payment": ("Record Local Customer Payment", "Receive payment for a Bangladesh customer invoice."),
+    }
+    actions = []
+    for slug, (title, description) in labels.items():
+        workflow = WORKFLOW_BY_SLUG[slug]
+        if can_submit_finance_operation(request.user, workflow["operation_type"]):
+            actions.append(dict(title=title, description=description, icon=workflow["icon"],
+                url=reverse("finance_operation_create", args=[slug])+"?side=BD"))
+    return render(request, "crm/finance_operations/center.html", dict(
+        bd_overview=True, bd_cards=summary, bd_actions=actions,
+        bd_bank_actions=[WORKFLOW_BY_SLUG[slug] for slug in ("bank-deposit", "bank-withdrawal", "cash-deposit", "cash-withdrawal", "bank-fee")
+                         if can_submit_finance_operation(request.user, WORKFLOW_BY_SLUG[slug]["operation_type"])],
+        bd_sections=[dict(key=key, title=title, description=description) for key,title,description in names],
+        bd_query=params.urlencode(), bd_filters=ids, start=start, end=end, currency=currency,
+        can_transfer=can_submit_finance_operation(request.user, FinanceOperation.TYPE_ACCOUNT_TRANSFER),
+        can_view_bank_accounts=can_view_bank_details(request.user),
+        can_view_approvals=can_view_finance_approval_center(request.user),
+        can_view_payroll=can_view_payroll_detail(request.user),
+    ))
+
+
 @require_financial_permission("operations")
 def finance_operations_center(request):
     """One existing landing screen; all data retains its existing user/side scope."""
@@ -355,6 +437,10 @@ def finance_operations_center(request):
     from crm.services.financial_permissions import can_view_financial_core, scope_bank_accounts_for_user
 
     locked_side = _requested_side(request)
+    from crm.services.financial_permissions import can_view_sensitive_financials
+    can_bd_overview = "BD" in accessible_financial_sides(request.user) and can_view_sensitive_financials(request.user)
+    if request.GET.get("bd_panel") or (locked_side == "BD" and can_bd_overview):
+        return _bangladesh_center(request)
     scoped = _operations_for_side(scope_finance_operations_for_user(FinanceOperation.objects.all(), request.user), locked_side)
     today = timezone.localdate()
     posted = Q(state=FinanceOperation.STATE_POSTED)
@@ -416,7 +502,7 @@ def finance_operations_center(request):
     setup = _setup_snapshot()
     bank_slugs = {"bank-deposit", "bank-withdrawal", "cash-deposit", "cash-withdrawal", "bank-fee"}
     return render(request, "crm/finance_operations/center.html", _common(request,
-        primary_actions=primary_actions, cards=cards,
+        can_bd_overview=can_bd_overview, primary_actions=primary_actions, cards=cards,
         advanced_cards=[card for card in cards if card["slug"] not in bank_slugs | {"customer-payment", "expense", "money-transfer", "supplier-payment", "payroll"}],
         bank_cards=[card for card in cards if card["slug"] in bank_slugs],
         counts=counts, recent=recent, today=today, setup=setup,

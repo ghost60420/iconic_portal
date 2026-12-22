@@ -790,3 +790,181 @@ def executive_financial_summary(*, start_date, end_date, as_of_date=None, side="
             "pending_expenses": pending_expense_count,
         },
     }
+
+
+# Step 6: read-only projections for the existing Bangladesh Financial Center.
+# These never post, allocate overhead, reconcile legacy rows or convert currencies.
+BD_EXPENSE_TYPES = (FinancialAccount.TYPE_COGS, FinancialAccount.TYPE_OPERATING_EXPENSE,
+                    FinancialAccount.TYPE_OTHER_EXPENSE)
+BD_PAYROLL_KEYS = ('BANGLADESH_SALARIES', 'BONUSES', 'OVERTIME', 'PAYROLL_TAXES')
+
+
+def bangladesh_center_lines(filters, currency):
+    """Use the Financial Core ledger scope; never merge legacy/operation mirrors."""
+    from crm.models import FinanceOperation
+    transfers = FinanceOperation.objects.filter(
+        operation_type=FinanceOperation.TYPE_ACCOUNT_TRANSFER,
+        primary_journal_id__isnull=False,
+    ).values('primary_journal_id')
+    # A transfer (or its reversal) must not become local sales, even if miscoded.
+    return _line_scope(filters).filter(journal__currency=currency).exclude(
+        Q(journal_id__in=transfers) | Q(journal__reverses_id__in=transfers)
+    )
+
+
+def bangladesh_center_funding(start, end):
+    from crm.models import FinanceOperation
+    return FinanceOperation.objects.filter(
+        operation_type=FinanceOperation.TYPE_ACCOUNT_TRANSFER,
+        side='CA', from_account__side='CA', to_account__side='BD',
+        transaction_date__range=(start, end),
+    )
+
+
+def bangladesh_center_summary(filters, currency):
+    from django.db.models.functions import Cast
+    from crm.models import FinanceOperation
+    rows = list(bangladesh_center_lines(filters, currency)
+        .values('account__account_type', 'account__system_key')
+        .annotate(debit=Sum('native_debit'), credit=Sum('native_credit'), entries=Count('id'))
+        .order_by())
+    totals = defaultdict(lambda: ZERO)
+    payroll = ZERO
+    for row in rows:
+        kind = row['account__account_type']
+        signed = money((row['credit'] or ZERO) - (row['debit'] or ZERO))
+        totals[kind] += signed if kind in (FinancialAccount.TYPE_REVENUE, FinancialAccount.TYPE_OTHER_INCOME) else -signed
+        if row['account__system_key'] in BD_PAYROLL_KEYS:
+            payroll -= signed
+    # This is receipt tracking, not a journal or a revenue source. Only approved,
+    # explicitly confirmed receipts with a recorded destination amount qualify.
+    funding = bangladesh_center_funding(filters.start_date, filters.end_date).filter(
+        state__in=(FinanceOperation.STATE_APPROVED, FinanceOperation.STATE_POSTED),
+        details__tracking_version=1, details__transfer_status='RECEIVED',
+        details__receiving_confirmed=True, details__destination_currency=currency,
+        to_account__currency=currency,
+    ).aggregate(amount=Sum(Cast('details__destination_amount', MONEY_FIELD)), count=Count('id'))
+    # Existing current outstanding values; deliberately labelled current, not
+    # historical as-of balances. The existing AP report remains the as-of tool.
+    payables = SupplierBill.objects.filter(side='BD', currency=currency,
+        approval_status=SupplierBill.APPROVAL_APPROVED).aggregate(
+        amount=Sum('remaining_amount', filter=Q(remaining_amount__gt=0)), count=Count('id'))
+    revenue = totals[FinancialAccount.TYPE_REVENUE]
+    operating = totals[FinancialAccount.TYPE_OPERATING_EXPENSE]
+    production = totals[FinancialAccount.TYPE_COGS]
+    days = Decimal((filters.end_date - filters.start_date).days + 1)
+    has_ledger = bool(rows)
+    def card(label, value, note, available=True):
+        return dict(label=label, value=money(value) if value is not None and available else None, note=note)
+    return [
+        card('Local sales revenue', revenue, 'Posted Bangladesh revenue only; Canada funding excluded.', has_ledger),
+        card('Funding received from Canada', funding['amount'], 'Approved, confirmed receipts in the selected currency; not revenue.', bool(funding['count'])),
+        card('Total operating expenses', operating, 'Posted operating expense accounts; payroll is included here.', has_ledger),
+        card('Total production expenses', production, 'Posted cost-of-goods-sold accounts; separate from operating expenses.', has_ledger),
+        card('Staff salaries & payroll', payroll, 'Subset of operating expenses; worker wages may be production costs.', has_ledger),
+        card('Outstanding supplier payments', payables['amount'] or ZERO, 'Current approved Bangladesh bills; date filter does not apply.', bool(payables['count'])),
+        card('Verified bank balance', None, 'Unavailable until opening balances and reconciliation are confirmed.'),
+        card('Verified cash balance', None, 'Unavailable until opening cash and cash verification are confirmed.'),
+        card('Operating profit / loss', revenue-production-operating, 'Recorded revenue less COGS and operating expenses; incomplete books are not verified profit.', has_ledger),
+        card('Average daily operating cost', operating/days, 'Recorded operating expenses ÷ calendar days selected; not an overhead allocation.', has_ledger),
+    ]
+
+
+def bangladesh_expense_categories(filters, currency):
+    """Group by existing GL mapping; category aliases cannot double count lines."""
+    from crm.models import ExpenseCategory
+    mappings = list(ExpenseCategory.objects.select_related('default_account').order_by('name', 'subcategory'))
+    account_rows = list(bangladesh_center_lines(filters, currency).filter(account__account_type__in=BD_EXPENSE_TYPES)
+        .values('account_id', 'account__code', 'account__name')
+        .annotate(debit=Sum('native_debit'), credit=Sum('native_credit'), entries=Count('id')).order_by('account__code'))
+    groups = {r['account_id']: dict(id=r['account_id'], code=r['account__code'], name=r['account__name'],
+        amount=money(r['debit']-r['credit']), entries=r['entries'], categories=[]) for r in account_rows}
+    for account in FinancialAccount.objects.filter(account_type__in=BD_EXPENSE_TYPES):
+        groups.setdefault(account.pk, dict(id=account.pk, code=account.code, name=account.name, amount=None, entries=0, categories=[]))
+    for category in mappings:
+        account = category.default_account
+        if account.account_type not in BD_EXPENSE_TYPES:
+            continue
+        row = groups.setdefault(account.pk, dict(id=account.pk, code=account.code, name=account.name,
+            amount=None, entries=0, categories=[]))
+        row['categories'].append(str(category))
+    return sorted(groups.values(), key=lambda r: r['code'])
+
+
+def bangladesh_center_panel(panel, filters, currency, *, account_id=None, supplier_id=None, order_id=None, page=1):
+    """Bounded, read-only sections on the existing Center endpoint."""
+    from django.core.paginator import Paginator
+    from django.db.models import F, OuterRef, Subquery
+    from crm.models import AccountingEntry, BDStaffMonth, FinanceOperation, ProductionCostRecord
+    lines = bangladesh_center_lines(filters, currency)
+    if account_id:
+        lines = lines.filter(account_id=account_id)
+    if supplier_id:
+        lines = lines.filter(supplier_id=supplier_id)
+    if order_id:
+        lines = lines.filter(production_order_id=order_id)
+    data = {'panel': panel}
+    if panel == 'categories':
+        data['rows'] = bangladesh_expense_categories(filters, currency)
+    elif panel == 'expenses':
+        # Journal lines are the canonical cost. A linked operation is for payment
+        # method/evidence navigation only and never multiplied into the total.
+        operations = FinanceOperation.objects.filter(primary_journal_id=OuterRef('journal_id')).order_by('id')
+        qs = lines.filter(account__account_type__in=BD_EXPENSE_TYPES).select_related(
+            'journal', 'account', 'supplier', 'production_order').annotate(
+            operation_id=Subquery(operations.values('id')[:1]),
+            recorded_method=Subquery(operations.values('payment_method')[:1]),
+        ).order_by('-journal__journal_date', '-journal_id', '-line_number')
+        data['page'] = Paginator(qs, 25).get_page(page)
+        for row in data['page']:
+            row.display_amount = money(row.native_debit-row.native_credit)
+    elif panel == 'funding':
+        qs = bangladesh_center_funding(filters.start_date, filters.end_date).select_related('from_account','to_account').order_by('-transaction_date','-id')
+        data['page'] = Paginator(qs, 25).get_page(page)
+    elif panel == 'suppliers':
+        qs = SupplierBill.objects.filter(side='BD', currency=currency,
+            approval_status=SupplierBill.APPROVAL_APPROVED, remaining_amount__gt=0)
+        if supplier_id:
+            qs = qs.filter(supplier_id=supplier_id)
+        if order_id:
+            qs = qs.filter(production_order_id=order_id)
+        data['page'] = Paginator(qs.select_related('supplier','production_order').order_by('due_date','id'),25).get_page(page)
+    elif panel == 'trend':
+        data['rows'] = list(lines.filter(account__account_type__in=(FinancialAccount.TYPE_REVENUE,)+BD_EXPENSE_TYPES)
+            .annotate(month=TruncMonth('journal__journal_date')).values('month').annotate(
+                revenue=Sum(F('native_credit')-F('native_debit'), filter=Q(account__account_type=FinancialAccount.TYPE_REVENUE)),
+                operating=Sum(F('native_debit')-F('native_credit'), filter=Q(account__account_type=FinancialAccount.TYPE_OPERATING_EXPENSE)),
+                production=Sum(F('native_debit')-F('native_credit'), filter=Q(account__account_type=FinancialAccount.TYPE_COGS)),
+            ).order_by('-month')[:24])
+        maximum = max([abs(r[key] or ZERO) for r in data['rows'] for key in ('revenue','operating','production')] or [Decimal('1')]) or Decimal('1')
+        for row in data['rows']:
+            row['operating_width'] = min(100, float(abs(row['operating'] or ZERO)/maximum*100))
+    elif panel == 'production':
+        qs = lines.filter(account__account_type__in=BD_EXPENSE_TYPES, production_order_id__isnull=False)
+        rows = list(qs.values('production_order_id','production_order__order_code',
+            'production_order__customer__account_brand','production_order__qty_total').annotate(
+                actual=Sum(F('native_debit')-F('native_credit')),
+                materials=Sum(F('native_debit')-F('native_credit'), filter=Q(account__system_key__in=('COGS_FABRIC','COGS_TRIMS'))),
+                labor=Sum(F('native_debit')-F('native_credit'), filter=Q(account__system_key__in=('COGS_SEWING','COGS_PRODUCTION_LABOR'))),
+                overhead=Sum(F('native_debit')-F('native_credit'), filter=Q(account__system_key='COGS_FACTORY_OVERHEAD')),
+            ).order_by('-actual','production_order_id')[:25])
+        estimates = {r['production_order_id']:r['amount'] for r in ProductionCostRecord.objects.filter(
+            production_order_id__in=[r['production_order_id'] for r in rows], currency=currency,
+            cost_date__range=(filters.start_date, filters.end_date)).exclude(approval_status__in=('REJECTED','REVERSED'))
+            .values('production_order_id').annotate(amount=Sum('estimated_amount'))}
+        for row in rows:
+            row['estimate'] = estimates.get(row['production_order_id'])
+            row['difference'] = money(row['actual']-row['estimate']) if row['estimate'] is not None else None
+            qty = row['production_order__qty_total']
+            row['per_garment'] = money(row['actual']/qty) if qty else None
+        data['rows'] = rows
+    elif panel == 'legacy':
+        # Legacy classifications are not reliable enough to infer revenue or cash.
+        data['rows'] = list(AccountingEntry.objects.filter(side='BD', date__range=(filters.start_date,filters.end_date))
+            .values('currency','direction','main_type','sub_type').annotate(amount=Sum('amount_original'), records=Count('id'))
+            .order_by('currency','direction','main_type','sub_type')[:100])
+        data['payroll'] = BDStaffMonth.objects.filter(
+            Q(year__gt=filters.start_date.year) | Q(year=filters.start_date.year,month__gte=filters.start_date.month),
+            Q(year__lt=filters.end_date.year) | Q(year=filters.end_date.year,month__lte=filters.end_date.month),
+        ).aggregate(amount=Sum('final_pay_bdt'), records=Count('id'))
+    return data

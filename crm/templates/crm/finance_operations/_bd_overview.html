@@ -1,0 +1,38 @@
+{% load humanize static %}
+<main class="fc-shell step3-finance step6-bd" id="step6-bangladesh-center">
+  {% include "crm/finance_operations/_styles.html" %}{% include "crm/finance_operations/_center_styles.html" %}
+  <link rel="stylesheet" href="{% static 'crm/bangladesh_center.css' %}?v=step6-1">
+  <header class="ops-toolbar step3-heading"><div><p class="step3-eyebrow">Bangladesh · Financial Center</p><h1>Factory finances, clearly</h1><p class="ops-form-note">Review local income, recorded costs and Canada funding separately. Use the existing workflows below for daily entries.</p></div><a class="fc-btn" href="{% url 'finance_operations_center' %}">Financial Center</a></header>
+  <div class="fc-alert" role="note"><strong>Recorded figures · reconciliation incomplete.</strong> These are the existing Financial Core records, not a confirmed full factory balance or profit. Legacy entries and payroll are shown separately below. Unverified bank tracking, opening balances and intercompany posting remain inactive.</div>
+  <form method="get" class="step6-bd-filters" aria-label="Bangladesh reporting filters">
+    <input type="hidden" name="side" value="BD">
+    <label>From<input name="start" type="date" value="{{ start|date:'Y-m-d' }}" required></label>
+    <label>Through<input name="end" type="date" value="{{ end|date:'Y-m-d' }}" required></label>
+    <label>Currency<select name="currency"><option value="BDT" {% if currency == 'BDT' %}selected{% endif %}>BDT · Bangladesh taka</option><option value="CAD" {% if currency == 'CAD' %}selected{% endif %}>CAD · separate records</option><option value="USD" {% if currency == 'USD' %}selected{% endif %}>USD · separate records</option></select></label>
+    <button class="fc-btn" type="submit">Apply dates & currency</button>
+  </form>
+  <p class="ops-form-note">{{ start|date:'j M Y' }}–{{ end|date:'j M Y' }} · {{ currency }} only. No automatic currency conversion. Current supplier balances use today's recorded outstanding amount.</p>
+  <section class="step6-bd-summary" aria-label="Bangladesh financial summary">
+    {% for card in bd_cards %}<article class="fc-band step6-bd-card"><h2>{{ card.label }}</h2><strong>{% if card.value is not None %}<small>{{ currency }}</small> {{ card.value|floatformat:2|intcomma }}{% else %}<span class="step6-unavailable">Not verified / unavailable</span>{% endif %}</strong><p>{{ card.note }}</p></article>{% endfor %}
+  </section>
+  <h2>Daily financial actions</h2><p class="ops-form-note">Record each transaction once. Save drafts and attach receipts later where the existing form permits; evidence and approval remain required before verification or posting.</p>
+  <section class="step3-actions" aria-label="Bangladesh financial actions">{% for action in bd_actions %}<article class="step3-action"><i data-lucide="{{ action.icon }}" aria-hidden="true"></i><h3>{{ action.title }}</h3><p>{{ action.description }}</p><a class="fc-btn" href="{{ action.url }}">{{ action.title }}</a></article>{% endfor %}</section>
+  <div class="fc-actions step6-daily-links">
+    {% if can_view_bank_accounts %}<a class="fc-btn" href="#step6-bd-bank">Bank & Cash Transactions</a>{% endif %}
+    {% if can_transfer %}<a class="fc-btn" href="{% url 'finance_operation_create' 'money-transfer' %}?side=BD">Factory Funding</a>{% endif %}
+    {% if can_view_approvals %}<a class="fc-btn" href="{% url 'finance_approval_center' %}?side=BD">Pending Approvals</a>{% endif %}
+    <a class="fc-btn" href="#step6-bd-reports">Financial Reports</a>
+  </div>
+  {% if can_view_bank_accounts %}<details class="fc-band step3-expand" id="step6-bd-bank"><summary>Bank & Cash Transactions</summary><p class="ops-form-note">Choose an existing bank or cash workflow. Only eligible, verified accounts may be used; new bank activation and opening-balance posting remain disabled.</p><div class="fc-actions">{% for action in bd_bank_actions %}<a class="fc-btn" href="{% url 'finance_operation_create' action.slug %}?side=BD">{{ action.title }}</a>{% endfor %}<a class="fc-btn" href="{% url 'financial_currency_center' %}?side=BD">Review account configuration</a></div></details>{% endif %}
+  <section aria-label="Bangladesh financial details"><h2>Explore the records</h2><p class="ops-form-note">Open a section to load its details. Categories use existing GL mappings; payroll is a subset of operating costs. Production costs and supplier payments are never added again to journal expenses.</p>
+    {% for section in bd_sections %}<details class="fc-band step3-expand" id="step6-bd-{{ section.key }}" data-finance-section="{{ section.key }}" data-section-url="{% url 'finance_operations_center' %}?{{ bd_query }}&amp;bd_panel={{ section.key }}">
+      <summary>{{ section.title }}</summary><p class="ops-form-note">{{ section.description }}</p><div data-section-body aria-busy="false"><p class="ops-form-note">Open to load details.</p></div>
+    </details>{% endfor %}
+  </section>
+  <details class="fc-band step3-expand" id="step6-bd-reports"><summary>Bangladesh Financial Reports & Advanced Accounting</summary>
+    <p class="ops-form-note">These existing Financial Core reports are filtered to Bangladesh. Their CAD reporting columns use stored exchange rates; they are not BDT bank balances. Full profitability, balance sheet and cash flow remain incomplete until historical reconciliation, verified openings and intercompany treatment are approved.</p>
+    <div class="fc-actions"><a class="fc-btn" href="{% url 'financial_core_profit_loss' %}?side=BD&amp;start={{ start|date:'Y-m-d' }}&amp;end={{ end|date:'Y-m-d' }}">Bangladesh Profit & Loss</a><a class="fc-btn" href="{% url 'financial_core_balance_sheet' %}?side=BD&amp;as_of={{ end|date:'Y-m-d' }}">Bangladesh Balance Sheet</a><a class="fc-btn" href="{% url 'financial_core_cash_flow' %}?side=BD&amp;start={{ start|date:'Y-m-d' }}&amp;end={{ end|date:'Y-m-d' }}">Bangladesh Cash Flow</a><a class="fc-btn" href="{% url 'financial_core_ap_aging' %}?side=BD&amp;as_of={{ end|date:'Y-m-d' }}">Supplier aging · as of date</a><a class="fc-btn" href="{% url 'financial_general_ledger' %}?side=BD&amp;start={{ start|date:'Y-m-d' }}&amp;end={{ end|date:'Y-m-d' }}">Bangladesh General Ledger</a></div>
+  </details>
+</main>
+<script defer src="{% static 'crm/production_sections.js' %}?v=step6-1"></script>
+<script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script><script>if(window.lucide){lucide.createIcons();}</script>

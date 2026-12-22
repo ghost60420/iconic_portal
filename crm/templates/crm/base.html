@@ -2,9 +2,10 @@
 {% load crm_groups crm_people %}
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme-key="iconic-theme-{{ request.user.pk|default:'guest' }}">
 <head>
   <meta charset="utf-8">
+  <script src="{% static 'crm/themes.js' %}?v=step6-1"></script>
   <title>Iconic CRM</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
 
@@ -575,6 +576,7 @@
       }
     }
   </style>
+  <link rel="stylesheet" href="{% static 'crm/themes.css' %}?v=step6-1">
 </head>
 
 <body>
@@ -584,6 +586,7 @@
         <a href="{% url 'production_list' %}" class="crm-nav-item primary"><strong>Assigned Production</strong></a>
       </nav>
       <div class="crm-spacer"></div>
+      {% include "crm/partials/theme_selector.html" %}
       <div class="crm-userbox">
         <div class="crm-username">{{ request.user.get_full_name|default:request.user.username }}</div>
         <form method="post" action="{% url 'logout' %}" class="crm-logout-form">
@@ -872,6 +875,7 @@
         </details>
       </div>
 
+      {% include "crm/partials/theme_selector.html" %}
       <div class="crm-userbox">
         <div class="crm-username">
           <span>👤</span>{% if has_sales_profile_access %}<a href="{{ salesperson_profile_url }}">{{ request.user|employee_name }}</a>{% else %}{{ request.user|employee_name }}{% endif %}

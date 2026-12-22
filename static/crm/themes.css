@@ -1,0 +1,58 @@
+/* The default Luxury theme intentionally retains the existing styles. */
+.step6-theme-selector{display:flex;align-items:center;gap:6px;max-width:100%;margin:0;font-size:11px;color:#ead093}
+.step6-theme-selector select{max-width:175px;min-width:0;border:1px solid #705f38;border-radius:7px;background:#101a2c;color:#f5ead0;padding:7px;font-size:12px}
+html[data-theme="corporate"]{--theme-bg:#f0f4f9;--theme-panel:#fff;--theme-soft:#eaf0f8;--theme-text:#192b43;--theme-muted:#526178;--theme-accent:#175eaa;--theme-border:#cbd6e3;--theme-nav:#102f55;--theme-nav-text:#fff;--theme-button:#175eaa;--theme-button-text:#fff;color-scheme:light}
+html[data-theme="professional"]{--theme-bg:#f5f7f8;--theme-panel:#fff;--theme-soft:#eaf5f3;--theme-text:#203b3d;--theme-muted:#52696b;--theme-accent:#08766c;--theme-border:#cbdcda;--theme-nav:#fff;--theme-nav-text:#155c58;--theme-button:#08766c;--theme-button-text:#fff;color-scheme:light}
+html:is([data-theme="corporate"],[data-theme="professional"]) body{
+ --bg:var(--theme-bg);--panel:var(--theme-panel);--panel2:var(--theme-soft);--border:var(--theme-border);--text:var(--theme-text);--muted:var(--theme-muted);
+ --brand-1:var(--theme-accent);--brand-2:var(--theme-accent);--brand-3:var(--theme-accent);
+ --bs-body-color:var(--theme-text);--bs-body-bg:var(--theme-bg);--bs-border-color:var(--theme-border);
+ background:var(--theme-bg)!important;color:var(--theme-text)!important;
+}
+/* Shared component aliases cover the existing screens without alternate templates. */
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(main,[class$="-shell"],[class$="-workspace"],.production-detail,.crm-content){
+ --s4-bg:var(--theme-bg);--s4-panel:var(--theme-panel);--s4-border:var(--theme-border);--s4-gold:var(--theme-accent);
+ --bg:var(--theme-bg);--panel:var(--theme-panel);--panel2:var(--theme-soft);--border:var(--theme-border);--text:var(--theme-text);--muted:var(--theme-muted);
+ color:var(--theme-text);background-color:var(--theme-bg);
+}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.card,[class$="-card"],[class*="-card "],[class$="-panel"],[class*="-panel "],.fc-band,.fc-hero,.step4-action,.step4-attention,.step4-verification,.step3-action-card,.ops-action,.production-hero,.production-side-card,.production-main-card,.crm-notification-panel,.crm-dropdown-panel,.crm-submenu-panel,details.step3-expand){
+ background:var(--theme-panel)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important;box-shadow:0 5px 18px #1830440a;
+}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(h1,h2,h3,h4,h5,h6,label,dt,dd,legend,summary,.step4-attention strong,.step4-action strong,.step3-action-card strong,.ops-action strong,.production-hero-title){color:var(--theme-text)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(p,.muted,.text-muted,small,[class$="-muted"],[class$="-note"],[class$="-empty"],.step4-section-heading>span,.step4-action p,.step3-action-card p,.ops-action span,.step3-expand summary span){color:var(--theme-muted)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(a,.fc-link,.step4-eyebrow,.step4-text-link,.step4-action>span,.step4-currency-row h4){color:var(--theme-accent)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.crm-topbar){background:var(--theme-nav)!important;color:var(--theme-nav-text)!important;border-color:var(--theme-border);box-shadow:0 3px 14px #18304415}
+html:is([data-theme="corporate"],[data-theme="professional"]) .crm-topbar :is(.crm-nav-item,.crm-username,.crm-username a,.step6-theme-selector){background:transparent;color:var(--theme-nav-text)!important;box-shadow:none;border-color:currentColor}
+html:is([data-theme="corporate"],[data-theme="professional"]) .crm-topbar :is(.step6-theme-selector>span,.step4-view-selector label){color:var(--theme-nav-text)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) .step4-view-selector{background:transparent;border-color:#91a8ba}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(input:not([type="checkbox"]):not([type="radio"]):not([type="submit"]),select,textarea,option,.form-control,.form-select){background:var(--theme-panel)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(input,textarea)::placeholder{color:var(--theme-muted)!important;opacity:1}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(table,thead,tbody,tr,th,td){--bs-table-bg:var(--theme-panel);--bs-table-color:var(--theme-text);background-color:var(--theme-panel)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(th,thead td){background:var(--theme-soft)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.btn,.fc-btn,.step4-button,.step4-view-selector button,.production-btn,.crm-btn,button[type="submit"]){background:var(--theme-button)!important;color:var(--theme-button-text)!important;border-color:var(--theme-button)!important;box-shadow:none}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.fc-alert,.alert-warning){background:#fff5da!important;color:#654a0c!important;border-color:#c8a961!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.ops-state,.badge){background:var(--theme-soft);color:var(--theme-text);border:1px solid var(--theme-border)}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.step4-date,.step4-country-code,.step3-bank){background:var(--theme-soft)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.step4-action svg,.fc-hero svg,.step3-action-card svg,.ops-action svg){stroke:var(--theme-accent)}
+html:is([data-theme="corporate"],[data-theme="professional"]) :focus-visible{outline:3px solid var(--theme-accent)!important;outline-offset:2px}
+@media(max-width:600px){.step6-theme-selector select{max-width:155px}.step6-theme-selector{flex-wrap:wrap}}
+/* Legacy components with fixed dark fills use the same shared light surfaces. */
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.dashboard-topbar,.step3-action,.step3-invoice-summary,.pay-section,.production-detail-hero,.production-timeline-item,.production-empty,.production-stage-card,.production-stage-row,.production-note-item,.production-summary-item,.production-status-row,.production-hero-meta span,.production-hero-meta a){background:var(--theme-panel)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.step4-no-data,.step4-alerts li span,.step4-currency-row h4 span,.step4-attention-item,.step4-attention-item span,.step4-range-form>span,.step4-expand-label,.step6-unavailable,.pay-help,.step3-channel-list span,.production-timeline-item span,.production-hero-meta span){color:var(--theme-muted)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.step3-channel-list strong,.production-timeline-item strong,.production-status-badge,.production-stage-pill,.production-info-item strong){color:var(--theme-text)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.pay-alert,.pay-error){background:#fff5da!important;color:#654a0c!important;border-radius:7px}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.production-empty-inline,.production-empty-state){background:var(--theme-soft)!important;color:var(--theme-muted)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.step3-action svg,.step3-action i){stroke:var(--theme-accent);color:var(--theme-accent)}
+html:is([data-theme="corporate"],[data-theme="professional"]) .crm-topbar button[type="submit"] strong{color:var(--theme-button-text)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.step4-verification span,.step4-kpi-grid span,.step4-kpi span){color:var(--theme-muted)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) #step4-workspace :is(span,strong){color:inherit}
+html:is([data-theme="corporate"],[data-theme="professional"]) .production-detail :is(span,strong,em,output){color:inherit!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.step3-projected,.production-info-grid>div,.production-line-grid>div,.production-stage-node,.production-control-stage,.production-ops-timeline-item,.production-file-row,.production-side-metrics article){background:var(--theme-soft)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) .step3-projected output{color:var(--theme-accent)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.production-priority-badge,.production-progress-pill,.production-status-badge){background:var(--theme-soft)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.step4-bar-heading,.production-thumb,.product-snapshot-source,.production-size-title,.production-progress-photo-stage-head,.production-muted-block,.workflow-order-summary,.workflow-order-summary-status,.workflow-order-summary-item){color:var(--theme-text)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.iconic-production-type,.crm-timeline,.workflow-order-summary){background:var(--theme-soft)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) .production-detail .done{color:#166534!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) .production-detail .missing{color:#991b1b!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.product-snapshot-thumb,.workflow-activity-step){background:var(--theme-soft)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body .production-detail .production-btn{background:var(--theme-button)!important;color:var(--theme-button-text)!important;border-color:var(--theme-button)!important}

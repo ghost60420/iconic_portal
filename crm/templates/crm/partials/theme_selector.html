@@ -1,0 +1,11 @@
+{% if request.user.is_authenticated %}
+<label class="step6-theme-selector" for="step6-theme-select">
+  <span>Theme</span>
+  <select id="step6-theme-select" aria-describedby="step6-theme-status">
+    <option value="luxury">Iconic Luxury</option>
+    <option value="corporate">Modern Corporate</option>
+    <option value="professional">Clean Professional</option>
+  </select>
+  <span class="visually-hidden" id="step6-theme-status" role="status">Saved for your account on this browser.</span>
+</label>
+{% endif %}
