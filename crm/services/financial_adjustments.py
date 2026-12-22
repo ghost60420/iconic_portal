@@ -1,13 +1,14 @@
 from decimal import Decimal
+from hashlib import sha256
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from crm.models import CashBankAccount, FinancialAdjustmentRequest, FinancialAuditEvent
+from crm.models import CashBankAccount, FinancialAccount, FinancialAdjustmentRequest, FinancialAuditEvent
 from crm.services.financial_currency import CurrencySnapshot, money
 from crm.services.financial_journal import (
     JournalLineSpec,
@@ -90,6 +91,45 @@ def submit_adjustment_request(*, actor, evidence_documents=(), **values):
     evidence_documents = tuple(evidence_documents)
     if not evidence_documents:
         raise FinancialAdjustmentError("At least one supporting evidence document is required.")
+    after = values.get('after_values') or {}
+    if after.get('manual_balance_proposal'):
+        from crm.services.financial_permissions import accessible_financial_sides
+        if values.get('side') not in accessible_financial_sides(actor):
+            raise FinancialAdjustmentError('This country is outside your existing financial permissions.')
+        exception = values.get('exception')
+        evidence_type = ContentType.objects.get_for_model(exception).pk if exception else None
+        if not exception or exception.side not in ('', values['side']) or any(
+            document.object_id != exception.pk or document.content_type_id != evidence_type
+            for document in evidence_documents
+        ):
+            raise FinancialAdjustmentError('Use the matching country review and its supporting documents.')
+        kind = after.get('balance_kind')
+        expected_type = {'BANK_CASH': 'OPENING', 'LIABILITY': 'OPENING', 'OWNER': 'OPENING',
+                         'RECEIVABLE': 'RECEIVABLE', 'PAYABLE': 'PAYABLE'}.get(kind)
+        if not expected_type or values.get('adjustment_type') != expected_type:
+            raise FinancialAdjustmentError('The balance kind must match the existing adjustment workflow.')
+        account_id = after.get('balance_account_id')
+        account = FinancialAccount.objects.select_for_update().get(pk=account_id)
+        if account not in (values.get('debit_account'), values.get('credit_account')):
+            raise FinancialAdjustmentError('The proposed balance account must be included in the preview.')
+        reference = _require_text(after.get('source_reference'), 'Original balance reference').casefold()
+        values['after_values'] = dict(after, source_reference=reference)
+        scope = FinancialAdjustmentRequest.objects.filter(side=values['side'], currency=values['currency'])
+        if kind == 'BANK_CASH':
+            duplicates = scope.filter(adjustment_type='OPENING').filter(
+                Q(debit_account_id=account_id) | Q(credit_account_id=account_id))
+            identity = str(account_id)
+        else:
+            duplicates = scope.filter(after_values__manual_balance_proposal=True,
+                after_values__balance_kind=kind, after_values__source_reference=reference)
+            identity = reference
+        if duplicates.exclude(state__in=('REJECTED', 'REVERSED')).exists():
+            raise FinancialAdjustmentError('A proposal already exists for this balance. Review it instead of entering it again.')
+        # Existing unique request_id also prevents two concurrent confirmations
+        # creating the same proposal. A rejected proposal can be replaced.
+        key = '|'.join((values['side'], values['currency'], kind, identity))
+        prefix = 'BAL-' + sha256(key.encode()).hexdigest()[:24] + '-'
+        values['request_id'] = prefix + str(FinancialAdjustmentRequest.objects.filter(request_id__startswith=prefix).count())
     values["reason"] = _require_text(values.get("reason"), "Reason")
     if not values.get("before_values") or not values.get("after_values"):
         raise FinancialAdjustmentError("Before and after values are required.")
@@ -103,7 +143,10 @@ def submit_adjustment_request(*, actor, evidence_documents=(), **values):
         submitted_at=now,
     )
     request.full_clean()
-    request.save()
+    try:
+        request.save()
+    except IntegrityError as exc:
+        raise FinancialAdjustmentError('This balance proposal was already submitted; review the existing request.') from exc
     request.evidence_documents.set(evidence_documents)
     _audit(
         request,
@@ -165,6 +208,9 @@ def post_approved_adjustment(request, *, actor):
         raise FinancialAdjustmentError("Only approved adjustment requests may be posted.")
     if locked.created_by_id == actor.pk:
         raise FinancialAdjustmentError("A user may not post their own high-risk adjustment.")
+
+    if locked.after_values.get('manual_balance_proposal'):
+        raise FinancialAdjustmentError('Historical balance posting is disabled pending verified reconciliation and separate activation approval.')
 
     if locked.adjustment_type == FinancialAdjustmentRequest.TYPE_OPENING:
         from crm.services.financial_permissions import PROSPECTIVE_BANK_KEYS

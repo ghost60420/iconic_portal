@@ -3,7 +3,7 @@
   {% include "crm/finance_operations/_styles.html" %}{% include "crm/finance_operations/_center_styles.html" %}
   <link rel="stylesheet" href="{% static 'crm/bangladesh_center.css' %}?v=step6-1">
   <header class="ops-toolbar step3-heading"><div><p class="step3-eyebrow">Bangladesh · Financial Center</p><h1>Factory finances, clearly</h1><p class="ops-form-note">Review local income, recorded costs and Canada funding separately. Use the existing workflows below for daily entries.</p></div><a class="fc-btn" href="{% url 'finance_operations_center' %}">Financial Center</a></header>
-  <div class="fc-alert" role="note"><strong>Recorded figures · reconciliation incomplete.</strong> These are the existing Financial Core records, not a confirmed full factory balance or profit. Legacy entries and payroll are shown separately below. Unverified bank tracking, opening balances and intercompany posting remain inactive.</div>
+  <div class="fc-alert" role="note"><strong>Recorded figures · reconciliation incomplete.</strong> These management summaries exclude transfer principal on both legs and reversals; actual transfer fees remain separate expenses. They are not a confirmed full factory balance or profit. Formal ledger reports retain historical classifications pending approved correction. Legacy entries and payroll are shown separately below. Unverified bank tracking, opening balances and intercompany posting remain inactive.</div>
   <form method="get" class="step6-bd-filters" aria-label="Bangladesh reporting filters">
     <input type="hidden" name="side" value="BD">
     <label>From<input name="start" type="date" value="{{ start|date:'Y-m-d' }}" required></label>
@@ -24,6 +24,7 @@
     <a class="fc-btn" href="#step6-bd-reports">Financial Reports</a>
   </div>
   {% if can_view_bank_accounts %}<details class="fc-band step3-expand" id="step6-bd-bank"><summary>Bank & Cash Transactions</summary><p class="ops-form-note">Choose an existing bank or cash workflow. Only eligible, verified accounts may be used; new bank activation and opening-balance posting remain disabled.</p><div class="fc-actions">{% for action in bd_bank_actions %}<a class="fc-btn" href="{% url 'finance_operation_create' action.slug %}?side=BD">{{ action.title }}</a>{% endfor %}<a class="fc-btn" href="{% url 'financial_currency_center' %}?side=BD">Review account configuration</a></div></details>{% endif %}
+  {% include "crm/finance_operations/_historical_entry_help.html" %}
   <section aria-label="Bangladesh financial details"><h2>Explore the records</h2><p class="ops-form-note">Open a section to load its details. Categories use existing GL mappings; payroll is a subset of operating costs. Production costs and supplier payments are never added again to journal expenses.</p>
     {% for section in bd_sections %}<details class="fc-band step3-expand" id="step6-bd-{{ section.key }}" data-finance-section="{{ section.key }}" data-section-url="{% url 'finance_operations_center' %}?{{ bd_query }}&amp;bd_panel={{ section.key }}">
       <summary>{{ section.title }}</summary><p class="ops-form-note">{{ section.description }}</p><div data-section-body aria-busy="false"><p class="ops-form-note">Open to load details.</p></div>

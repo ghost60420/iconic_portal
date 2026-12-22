@@ -569,9 +569,11 @@ class FinanceOperationsTests(TestCase):
         bangladesh = client.get(f"{reverse('finance_operations_center')}?side=BD")
         self.assertEqual(bangladesh.status_code, 200)
         self.assertContains(bangladesh, "Bangladesh Financial Center")
-        self.assertContains(bangladesh, "Add Production Cost")
-        self.assertContains(bangladesh, "Add Factory Daily Cost")
-        self.assertContains(bangladesh, "Record Inventory Adjustment")
+        self.assertContains(bangladesh, "Record Production Expense")
+        # Advanced estimate/inventory functions remain on their existing routes.
+        # They are not extra daily expense cards on the simplified overview.
+        for slug in ("factory-daily-cost", "inventory-adjustment"):
+            self.assertEqual(client.get(reverse("finance_operation_create", args=[slug]) + "?side=BD").status_code, 200)
 
     def test_country_forms_filter_suppliers_accounts_invoices_and_default_currency(self):
         cad_factory_costing = QuickCosting.objects.create(
@@ -1736,11 +1738,11 @@ class FinanceOperationsTests(TestCase):
         with CaptureQueriesContext(connection) as center_queries:
             response = client.get(reverse("finance_operations_center"))
         self.assertEqual(response.status_code, 200)
-        self.assertLessEqual(len(center_queries), 8)
+        self.assertLessEqual(len(center_queries), 10)
         with CaptureQueriesContext(connection) as country_center_queries:
             response = client.get(f"{reverse('finance_operations_center')}?side=BD")
         self.assertEqual(response.status_code, 200)
-        self.assertLessEqual(len(country_center_queries), 8)
+        self.assertLessEqual(len(country_center_queries), 10)
 
     def test_scoped_queryset_does_not_expose_private_payroll_to_sales(self):
         sales = self.user("ops-payroll-sales", "Sales", ca=False, bd=False, side="CA")

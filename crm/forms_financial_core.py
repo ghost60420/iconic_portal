@@ -392,6 +392,82 @@ class FinancialAdjustmentProposalForm(CoreModelForm):
         return cleaned
 
 
+class HistoricalBalanceProposalForm(forms.Form):
+    """Manual evidence collection using the existing adjustment request record."""
+    balance_kind = forms.ChoiceField(choices=(('BANK_CASH', 'Bank or cash opening'),
+        ('RECEIVABLE', 'Outstanding customer balance'), ('PAYABLE', 'Outstanding supplier balance'),
+        ('LIABILITY', 'Existing liability'), ('OWNER', 'Owner balance')))
+    journal_date = forms.DateField(label='Effective date', widget=forms.DateInput(attrs={'type': 'date'}))
+    side = forms.ChoiceField(label='Country', choices=(('CA', 'Canada'), ('BD', 'Bangladesh')))
+    currency = forms.ChoiceField(choices=(('CAD', 'CAD'), ('BDT', 'BDT'), ('USD', 'USD')))
+    native_amount = forms.DecimalField(label='Verified amount', max_digits=18, decimal_places=2,
+        min_value=Decimal('0.01'), help_text='Unknown is not zero. Record a verified zero in evidence; it needs no journal.')
+    balance_account = forms.ModelChoiceField(queryset=FinancialAccount.objects.none(), label='Balance account')
+    balance_direction = forms.ChoiceField(choices=(('', 'Select confirmed direction'), ('DEBIT', 'Debit balance'), ('CREDIT', 'Credit balance')),
+        help_text='Use the direction confirmed by the accountant; no treatment is assumed.')
+    offset_account = forms.ModelChoiceField(queryset=FinancialAccount.objects.none(), label='Accountant-approved offset')
+    source_reference = forms.CharField(max_length=200,
+        help_text='Unique customer/supplier/account identifier plus original statement or balance reference. Reuse it when reviewing this same balance.')
+    rate_to_cad = forms.DecimalField(label='Verified CAD per currency unit', max_digits=20, decimal_places=10, min_value=Decimal('0.0000000001'))
+    rate_to_bdt = forms.DecimalField(label='Verified BDT per currency unit', max_digits=20, decimal_places=10, min_value=Decimal('0.0000000001'))
+    reason = forms.CharField(label='Supporting reference and notes', widget=forms.Textarea(attrs={'rows': 3}))
+    evidence_documents = forms.ModelMultipleChoiceField(queryset=FinancialDocument.objects.none(),
+        help_text='Attach the statement or detailed balance schedule in Supporting Evidence first.')
+
+    def __init__(self, *args, exception=None, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        sides = accessible_financial_sides(user) if user else set()
+        if exception and exception.side:
+            sides &= {exception.side}
+        self.fields['side'].choices = [item for item in self.fields['side'].choices if item[0] in sides]
+        accounts = FinancialAccount.objects.filter(is_active=True).exclude(system_key__isnull=True).exclude(system_key='').order_by('code')
+        self.fields['balance_account'].queryset = accounts.filter(account_type__in=('ASSET', 'LIABILITY', 'EQUITY'))
+        self.fields['offset_account'].queryset = accounts
+        self.fields['evidence_documents'].queryset = FinancialDocument.objects.filter(
+            content_type__app_label='crm', content_type__model='financialexceptionreview', object_id=exception.pk
+        ) if exception else FinancialDocument.objects.none()
+        self.fields['evidence_documents'].label_from_instance = lambda document: document.description or document.file.name
+        if not self.is_bound:
+            # Reuse one lookup for both controls and the existing prefetched evidence.
+            rows = list(accounts)
+            for name in ('balance_account', 'offset_account'):
+                field = self.fields[name]
+                field.choices = [('', field.empty_label)] + [(r.pk, field.label_from_instance(r)) for r in rows
+                    if name == 'offset_account' or r.account_type in ('ASSET', 'LIABILITY', 'EQUITY')]
+            if exception and 'documents' in getattr(exception, '_prefetched_objects_cache', {}):
+                field = self.fields['evidence_documents']
+                field.choices = [(r.pk, field.label_from_instance(r)) for r in exception._prefetched_objects_cache['documents']]
+        for field in self.fields.values():
+            field.widget.attrs.setdefault('class', 'form-select' if isinstance(field.widget, forms.Select) else 'form-control')
+
+    def clean(self):
+        cleaned = super().clean()
+        account, offset = cleaned.get('balance_account'), cleaned.get('offset_account')
+        kind = cleaned.get('balance_kind')
+        valid = {'BANK_CASH': lambda a: a.account_type == 'ASSET' and a.subtype in ('BANK', 'CASH'),
+                 'RECEIVABLE': lambda a: a.system_key == 'ACCOUNTS_RECEIVABLE',
+                 'PAYABLE': lambda a: a.system_key == 'ACCOUNTS_PAYABLE',
+                 'LIABILITY': lambda a: a.account_type == 'LIABILITY',
+                 'OWNER': lambda a: a.account_type in ('EQUITY', 'LIABILITY')}
+        if account and kind and not valid[kind](account):
+            self.add_error('balance_account', 'Select the existing control account appropriate to this balance type.')
+        if account and account == offset:
+            self.add_error('offset_account', 'The balance account and offset must be different.')
+        currency = cleaned.get('currency')
+        for code, field in (('CAD', 'rate_to_cad'), ('BDT', 'rate_to_bdt')):
+            if currency == code and cleaned.get(field) != Decimal('1'):
+                self.add_error(field, 'The rate to the same currency must equal 1.')
+        if account and offset and kind:
+            debit = cleaned.get('balance_direction') == 'DEBIT'
+            cleaned.update(adjustment_type={'RECEIVABLE': 'RECEIVABLE', 'PAYABLE': 'PAYABLE'}.get(kind, 'OPENING'),
+                debit_account=account if debit else offset, credit_account=offset if debit else account,
+                source_journal=None, before_values={'historical_balance': 'unverified'},
+                after_values={'manual_balance_proposal': True, 'balance_kind': kind, 'balance_account_id': account.pk,
+                    'source_reference': cleaned.get('source_reference', '').strip().casefold(),
+                    'balance_direction': cleaned.get('balance_direction'), 'activation': 'pending_separate_approval'})
+        return cleaned
+
+
 class BankOpeningBalanceProposalForm(forms.Form):
     """Small entry form feeding the existing evidenced adjustment workflow."""
     bank_account = forms.ModelChoiceField(queryset=CashBankAccount.objects.none(), label="Bank",

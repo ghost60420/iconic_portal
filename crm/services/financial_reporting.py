@@ -802,14 +802,24 @@ BD_PAYROLL_KEYS = ('BANGLADESH_SALARIES', 'BONUSES', 'OVERTIME', 'PAYROLL_TAXES'
 def bangladesh_center_lines(filters, currency):
     """Use the Financial Core ledger scope; never merge legacy/operation mirrors."""
     from crm.models import FinanceOperation
-    transfers = FinanceOperation.objects.filter(
-        operation_type=FinanceOperation.TYPE_ACCOUNT_TRANSFER,
-        primary_journal_id__isnull=False,
-    ).values('primary_journal_id')
-    # A transfer (or its reversal) must not become local sales, even if miscoded.
-    return _line_scope(filters).filter(journal__currency=currency).exclude(
-        Q(journal_id__in=transfers) | Q(journal__reverses_id__in=transfers)
+    transfers = FinanceOperation.objects.filter(operation_type=FinanceOperation.TYPE_ACCOUNT_TRANSFER)
+    primary = transfers.filter(primary_journal_id__isnull=False).values('primary_journal_id')
+    # Cross-country transfers have more than one journal. The persisted source
+    # relation identifies every leg without parsing references or adding queries.
+    linked = JournalEntry.objects.filter(
+        Q(pk__in=primary) |
+        Q(source_content_type__app_label='crm', source_content_type__model='financeoperation',
+          source_object_id__in=transfers.values('pk'))
     )
+    transfer_lines = Q(journal_id__in=linked.values('pk')) | Q(journal__reverses_id__in=linked.values('pk'))
+    # The existing posting service writes a separate, explicitly named fee
+    # journal. Retain its expense debit (or reversal credit), not a miscoded
+    # bank counterpart. Principal must never become revenue or production cost.
+    fees = linked.filter(description='Transfer service fee').exclude(pk__in=primary)
+    fee_lines = (Q(journal_id__in=fees.values('pk'), native_debit__gt=0) |
+                 Q(journal__reverses_id__in=fees.values('pk'), native_credit__gt=0))
+    fee_lines &= Q(account__account_type__in=BD_EXPENSE_TYPES)
+    return _line_scope(filters).filter(journal__currency=currency).filter(~transfer_lines | fee_lines)
 
 
 def bangladesh_center_funding(start, end):

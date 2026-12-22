@@ -25,6 +25,7 @@
   </header>
   {% if country_side == 'CA' %}<p class="finance-guide-country-note">Use this section for Canada office and Canada business transactions only. Do not enter Bangladesh factory transactions here.</p>{% endif %}
   {% if country_side == 'BD' %}<p class="finance-guide-country-note">Use this section for Bangladesh factory and Bangladesh business transactions only. Do not enter Canada transactions here.</p>{% endif %}
+  <p class="finance-guide-country-note"><strong>Daily entry:</strong> start in the existing <a href="{% url 'finance_operations_center' %}{% if country_side %}?side={{ country_side }}{% endif %}">Financial Center</a>. Use the invoice payment link for a customer receipt. Advanced Core forms manage the same records; do not enter the same purchase, payroll or receipt in both places.</p>
   <div class="finance-guide-grid">
     <div class="finance-guide-item">
       <span class="finance-guide-label">What This Page Is For</span>
@@ -39,7 +40,7 @@
         {% elif guidance_key == 'UTILITY_BILL' %}Record electricity, hydro, water, gas, internet, telephone, or other utility bills.
         {% elif guidance_key == 'PAYROLL' %}Record approved payroll costs.
         {% elif guidance_key == 'PRODUCTION_COST' %}Record actual production costs for an order.
-        {% elif guidance_key == 'FACTORY_DAILY_COST' %}Track production days used and the factory operating cost for those days.
+        {% elif guidance_key == 'FACTORY_DAILY_COST' %}Record a planning estimate for factory days. This is not an actual expense or a Financial Core journal.
         {% elif guidance_key == 'BANK_DEPOSIT' or guidance_key == 'CASH_DEPOSIT' %}Record money entering a company bank or cash account.
         {% elif guidance_key == 'BANK_WITHDRAWAL' or guidance_key == 'CASH_WITHDRAWAL' %}Record money leaving a company bank or cash account.
         {% elif guidance_key == 'ACCOUNT_TRANSFER' %}Move money between company accounts in Canada, Bangladesh, or across both countries.
@@ -77,11 +78,11 @@
         {% elif guidance_key == 'executive_dashboard' or guidance_key == 'FINANCE_DASHBOARD' %}Show an executive view of revenue, profit, cash, receivables, payables, and financial health.
         {% elif guidance_key == 'CANADA_FINANCE' %}Review Canada financial activity and CAD totals.
         {% elif guidance_key == 'BANGLADESH_FINANCE' %}Review Bangladesh financial activity and BDT totals.
-        {% elif guidance_key == 'CANADA_TRANSFER' %}Manage the CAD to BDT display rate and record an approved Canada-to-Bangladesh transfer.
+        {% elif guidance_key == 'CANADA_TRANSFER' %}Review the legacy transfer register and display rate. Use Financial Center Factory Funding for future transfer drafts.
         {% elif guidance_key == 'CANADA_ENTRIES' %}Review Canada accounting entries and CAD totals.
         {% elif guidance_key == 'BANGLADESH_DAILY' %}Review the current Bangladesh monthly summary and latest BDT entries.
         {% elif guidance_key == 'BANGLADESH_ENTRIES' %}Review Bangladesh accounting entries and BDT totals.
-        {% elif guidance_key == 'production_profit' %}Compare order revenue with linked production costs and actual profit.
+        {% elif guidance_key == 'production_profit' %}Review operational revenue and linked cost estimates. This legacy view is not a verified posted profit statement.
         {% elif guidance_key == 'kpi' %}Review revenue, margins, working capital, collections, and financial health indicators.
         {% elif guidance_key == 'PAYMENT_AUDIT' %}Review deleted invoice payment records and their audit evidence.
         {% elif guidance_key == 'ACCOUNTING_ENTRIES' %}Review historical Canada and Bangladesh accounting entries.
@@ -104,10 +105,10 @@
         {% elif guidance_key == 'UTILITY_BILL' %}Use this for monthly utility costs.
         {% elif guidance_key == 'PAYROLL' %}Use this for salary, overtime, bonus, commission, and approved payroll adjustments.
         {% elif guidance_key == 'PRODUCTION_COST' %}Use this for fabric, trims, cutting, sewing, printing, embroidery, washing, packing, rework, and other direct production costs.
-        {% elif guidance_key == 'FACTORY_DAILY_COST' %}Use this to record actual production time and factory daily overhead.
+        {% elif guidance_key == 'FACTORY_DAILY_COST' %}Use this to record production days and a planning rate. Record actual bills and payroll through their existing expense workflows.
         {% elif guidance_key == 'BANK_DEPOSIT' or guidance_key == 'CASH_DEPOSIT' %}Use this when company money is deposited and the source is not an internal transfer.
         {% elif guidance_key == 'BANK_WITHDRAWAL' or guidance_key == 'CASH_WITHDRAWAL' %}Use this when company money is withdrawn and the destination is not another company account.
-        {% elif guidance_key == 'ACCOUNT_TRANSFER' %}Use this when both accounts belong to the company, including Canada-to-Bangladesh and Bangladesh-to-Canada transfers.
+        {% elif guidance_key == 'ACCOUNT_TRANSFER' %}Use this for transfers within an entity. Canada and Bangladesh are separate entities: keep cross-company funding in draft tracking until accounting confirmation.
         {% elif guidance_key == 'BANK_FEE' %}Use this when a bank statement shows a direct bank service charge.
         {% elif guidance_key == 'PROCESSOR_FEE' %}Use this when a payment processor deducts an approved transaction fee.
         {% elif guidance_key == 'OWNER_INVESTMENT' %}Use this when an owner adds verified capital to a company account.
@@ -138,11 +139,11 @@
         {% elif guidance_key == 'general_ledger' %}Use this to trace a report total back to posted journal lines.
         {% elif guidance_key == 'ar_aging' or guidance_key == 'legacy_ar' %}Use this to manage collections and customer exposure.
         {% elif guidance_key == 'ap_aging' or guidance_key == 'legacy_ap' %}Use this to plan supplier payments and cash requirements.
-        {% elif guidance_key == 'production_profit' %}Use this to verify estimated and actual profitability by production order.
+        {% elif guidance_key == 'production_profit' %}Use this to compare operational estimates and recorded legacy costs by order. Reconcile with Financial Core before relying on profit.
         {% elif guidance_key == 'executive_dashboard' or guidance_key == 'FINANCE_DASHBOARD' %}Use this for leadership review of company performance, liquidity, and action items.
         {% elif guidance_key == 'CANADA_FINANCE' %}Use this to review Canada office and Canada business results.
         {% elif guidance_key == 'BANGLADESH_FINANCE' %}Use this to review Bangladesh factory and Bangladesh business results.
-        {% elif guidance_key == 'CANADA_TRANSFER' %}Use this only for an approved transfer between Canada and Bangladesh company accounts.
+        {% elif guidance_key == 'CANADA_TRANSFER' %}Use legacy records for review and reconciliation. Future Canada-to-Bangladesh funding requires separately confirmed intercompany treatment.
         {% elif guidance_key == 'CANADA_ENTRIES' %}Use this for Canada historical lookup, filtering, and audit review.
         {% elif guidance_key == 'BANGLADESH_DAILY' %}Use this for a quick daily review of Bangladesh activity and monthly position.
         {% elif guidance_key == 'BANGLADESH_ENTRIES' %}Use this for Bangladesh historical lookup, filtering, and audit review.
@@ -218,9 +219,9 @@
         {% elif guidance_key == 'UTILITY_BILL' %}The utility cost is recorded under the correct business side and expense category.
         {% elif guidance_key == 'PAYROLL' %}Payroll costs update the correct country, department, and Finance reports.
         {% elif guidance_key == 'PRODUCTION_COST' %}The cost is connected to the production order and affects actual production profit.
-        {% elif guidance_key == 'FACTORY_DAILY_COST' %}Actual factory cost is compared with the Quick Costing estimate and updates production profitability.
+        {% elif guidance_key == 'FACTORY_DAILY_COST' %}A timeline cost estimate is saved for comparison. It does not create a Financial Core expense or an approved overhead allocation.
         {% elif guidance_key == 'BANK_DEPOSIT' or guidance_key == 'CASH_DEPOSIT' or guidance_key == 'BANK_WITHDRAWAL' or guidance_key == 'CASH_WITHDRAWAL' %}After approval, the selected account balance and cash reporting are updated.
-        {% elif guidance_key == 'ACCOUNT_TRANSFER' %}After approval and posting, both company accounts update. The principal is not revenue or expense; only a separate transfer fee is expensed.
+        {% elif guidance_key == 'ACCOUNT_TRANSFER' %}Save a transfer draft with sending/receiving accounts, currencies, amounts, rate, fee, reference and receipt status. Intercompany posting and unverified receipt activation remain disabled. Principal is never revenue or expense; actual fees are separate.
         {% elif guidance_key == 'BANK_FEE' or guidance_key == 'PROCESSOR_FEE' %}After approval, the fee and selected account activity update in Finance reports.
         {% elif guidance_key == 'OWNER_INVESTMENT' or guidance_key == 'OWNER_WITHDRAWAL' or guidance_key == 'LOAN_RECEIVED' or guidance_key == 'LOAN_PRINCIPAL' or guidance_key == 'LOAN_INTEREST' or guidance_key == 'SHAREHOLDER_ADVANCE' or guidance_key == 'SHAREHOLDER_REPAYMENT' %}After approval, the selected company account and the correct equity, liability, or expense balance update.
         {% elif guidance_key == 'ASSET_PURCHASE' %}After approval, the asset and payment account activity update through the existing posting controls.
@@ -232,10 +233,10 @@
         {% elif guidance_key == 'OPERATION_DETAIL' %}Any permitted review, evidence, approval, or posting action is recorded in the audit history.
         {% elif guidance_key == 'POSTING_PREVIEW' %}Nothing changes on this page; return to the operation to continue the existing approval or posting workflow.
         {% elif guidance_key == 'FINANCE_CENTER' %}The selected form opens with its business side locked; submission goes through the existing approval process.
-        {% elif guidance_key == 'CANADA_TRANSFER' %}The existing workflow creates linked Canada money-out and Bangladesh money-in entries.
+        {% elif guidance_key == 'CANADA_TRANSFER' %}Legacy transfers retain their linked historical entries. Do not enter them again in Factory Funding or treat them as revenue or production expense.
         {% elif guidance_key == 'CANADA_ENTRIES' or guidance_key == 'BANGLADESH_DAILY' or guidance_key == 'BANGLADESH_ENTRIES' or guidance_key == 'financial_forecast' or guidance_key == 'legacy_budget_actual' %}Filters refresh the displayed information only; no financial record changes.
         {% elif guidance_key == 'PAYMENT_AUDIT' or guidance_key == 'ACCOUNTING_ENTRIES' or guidance_key == 'CHART_OF_ACCOUNTS' %}Search and filters update the view only; no financial record changes.
-        {% elif guidance_key == 'production_profit' %}Filters recalculate the displayed profitability from existing linked records only.
+        {% elif guidance_key == 'production_profit' %}Filters recalculate existing operational records. Missing invoice principals, expense coverage and historical funding classifications still require reconciliation; no journal is corrected here.
         {% else %}Filters refresh the displayed report only; no accounting transaction or financial record changes.{% endif %}
       </p>
     </div>

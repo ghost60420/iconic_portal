@@ -54,6 +54,7 @@ from crm.services.operations_permissions import ROLE_CEO, ROLE_FINANCE, operatio
 from crm.services.financial_permissions import (
     accessible_financial_sides,
     can_access_finance_operation,
+    can_create_financial_adjustment,
     can_manage_financial_transactions,
     can_post_finance_operation,
     can_review_finance_operation,
@@ -418,6 +419,7 @@ def _bangladesh_center(request, side):
                 url=reverse("finance_operation_create", args=[slug])+"?side=BD"))
     return render(request, "crm/finance_operations/center.html", dict(
         bd_overview=True, bd_cards=summary, bd_actions=actions,
+        can_prepare_balances=can_create_financial_adjustment(request.user),
         bd_bank_actions=[WORKFLOW_BY_SLUG[slug] for slug in ("bank-deposit", "bank-withdrawal", "cash-deposit", "cash-withdrawal", "bank-fee")
                          if can_submit_finance_operation(request.user, WORKFLOW_BY_SLUG[slug]["operation_type"])],
         bd_sections=[dict(key=key, title=title, description=description) for key,title,description in names],
@@ -503,6 +505,7 @@ def finance_operations_center(request):
     bank_slugs = {"bank-deposit", "bank-withdrawal", "cash-deposit", "cash-withdrawal", "bank-fee"}
     return render(request, "crm/finance_operations/center.html", _common(request,
         can_bd_overview=can_bd_overview, primary_actions=primary_actions, cards=cards,
+        can_prepare_balances=can_create_financial_adjustment(request.user),
         advanced_cards=[card for card in cards if card["slug"] not in bank_slugs | {"customer-payment", "expense", "money-transfer", "supplier-payment", "payroll"}],
         bank_cards=[card for card in cards if card["slug"] in bank_slugs],
         counts=counts, recent=recent, today=today, setup=setup,

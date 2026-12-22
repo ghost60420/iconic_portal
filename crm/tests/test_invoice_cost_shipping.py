@@ -349,7 +349,7 @@ class InvoiceCostShippingTests(TestCase):
             invoice.refresh_from_db()
             self.assertEqual(invoice.paid_amount, Decimal("40") if index == 0 else Decimal("100"))
             self.client.force_login(self.ceo)
-            page = self.client.get(reverse("production_detail", args=[order.pk]))
+            page = self.client.get(reverse("production_detail", args=[order.pk]), {"production_panel": "invoices"})
             self.assertEqual(page.context["production_payment_rows"][0]["summary"]["remaining_balance"], invoice.balance)
         self.assertEqual(invoice.balance, 0)
         self.assertEqual(InvoicePayment.objects.filter(invoice=invoice).count(), 2)

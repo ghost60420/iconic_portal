@@ -27,6 +27,7 @@ from crm.forms_financial_core import (
     FactoryTimelineEstimateForm,
     FinancialAdjustmentProposalForm,
     BankOpeningBalanceProposalForm,
+    HistoricalBalanceProposalForm,
     FinancialEvidenceUploadForm,
     FinancialExceptionDecisionForm,
     FinancialBudgetForm,
@@ -869,7 +870,8 @@ def financial_exception_detail(request, pk):
     }
     opening_available = exception.area == "Cash and Bank Opening" and exception.side in ("", "CA")
     opening_mode = opening_available and request.GET.get("opening") == "bank"
-    form_class = BankOpeningBalanceProposalForm if opening_mode else FinancialAdjustmentProposalForm
+    balance_mode = request.GET.get('opening') == 'balance'
+    form_class = HistoricalBalanceProposalForm if balance_mode else BankOpeningBalanceProposalForm if opening_mode else FinancialAdjustmentProposalForm
     return render(
         request,
         "crm/financial_core/exception_detail.html",
@@ -880,6 +882,7 @@ def financial_exception_detail(request, pk):
             evidence_form=FinancialEvidenceUploadForm(),
             bank_opening_available=opening_available,
             bank_opening_mode=opening_mode,
+            historical_balance_mode=balance_mode,
             adjustment_form=form_class(exception=exception, user=request.user),
             can_create_adjustment=can_create_financial_adjustment(request.user),
             can_approve_adjustment=can_approve_financial_adjustment(request.user),
@@ -992,9 +995,10 @@ def financial_exception_propose_adjustment(request, pk):
     exception = get_object_or_404(scope_by_financial_side(FinancialExceptionReview.objects.all(), request.user), pk=pk)
     if not request.POST.get("confirmation_token"):
         opening_mode = request.POST.get("proposal_kind") == "bank_opening"
+        balance_mode = request.POST.get('proposal_kind') == 'historical_balance'
         if opening_mode and (exception.area != "Cash and Bank Opening" or exception.side not in ("", "CA")):
             raise Http404("Bank opening proposal is not available for this exception.")
-        form_class = BankOpeningBalanceProposalForm if opening_mode else FinancialAdjustmentProposalForm
+        form_class = HistoricalBalanceProposalForm if balance_mode else BankOpeningBalanceProposalForm if opening_mode else FinancialAdjustmentProposalForm
         form = form_class(request.POST, exception=exception, user=request.user)
         if not form.is_valid():
             messages.error(request, form.errors.as_text())
@@ -1031,6 +1035,11 @@ def financial_exception_propose_adjustment(request, pk):
                 ),
                 post_url=request.path,
                 confirmation_token=token,
+                preview_rows=[('Effective date', cleaned['journal_date']), ('Country', cleaned['side']),
+                    ('Currency', cleaned['currency']), ('Amount', cleaned['native_amount']),
+                    ('Debit account', cleaned['debit_account']), ('Credit account', cleaned['credit_account']),
+                    ('Notes / source', cleaned['reason']), ('Supporting documents', len(cleaned['evidence_documents'])),
+                    ('Status after confirmation', 'Submitted for independent approval; nothing posted')],
             ),
         )
     try:
