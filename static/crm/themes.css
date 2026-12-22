@@ -56,3 +56,8 @@ html:is([data-theme="corporate"],[data-theme="professional"]) .production-detail
 html:is([data-theme="corporate"],[data-theme="professional"]) .production-detail .missing{color:#991b1b!important}
 html:is([data-theme="corporate"],[data-theme="professional"]) body :is(.product-snapshot-thumb,.workflow-activity-step){background:var(--theme-soft)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
 html:is([data-theme="corporate"],[data-theme="professional"]) body .production-detail .production-btn{background:var(--theme-button)!important;color:var(--theme-button-text)!important;border-color:var(--theme-button)!important}
+/* The shared quick-action strip also appears outside the dashboard workspace. */
+html:is([data-theme="corporate"],[data-theme="professional"]) body .crm-quickbar{background:var(--theme-soft)!important;border-color:var(--theme-border)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body .crm-quickbar-label{color:var(--theme-muted)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body .crm-quick-action{background:var(--theme-panel)!important;color:var(--theme-accent)!important;border-color:var(--theme-border)!important}
+html:is([data-theme="corporate"],[data-theme="professional"]) body .crm-quick-action.primary{background:var(--theme-button)!important;color:var(--theme-button-text)!important;border-color:var(--theme-button)!important}
