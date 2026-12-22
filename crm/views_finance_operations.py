@@ -349,7 +349,7 @@ def _attach_document(operation, uploaded_file, *, actor, description):
 
 
 @never_cache
-def _bangladesh_center(request):
+def _bangladesh_center(request, side):
     """Read-only overview/partials on the existing country-scoped Center route."""
     from django.http import HttpResponseNotAllowed
     from crm.services.financial_permissions import can_view_sensitive_financials, can_view_payroll_detail
@@ -358,7 +358,7 @@ def _bangladesh_center(request):
         return HttpResponseNotAllowed(["GET", "HEAD"])
     if "BD" not in accessible_financial_sides(request.user) or not can_view_sensitive_financials(request.user):
         raise PermissionDenied("Bangladesh financial reporting is not available for your role.")
-    if request.GET.get("side", "").upper() != "BD":
+    if side != "BD":
         raise Http404("Choose Bangladesh for this report.")
     today = timezone.localdate()
     try:
@@ -440,7 +440,7 @@ def finance_operations_center(request):
     from crm.services.financial_permissions import can_view_sensitive_financials
     can_bd_overview = "BD" in accessible_financial_sides(request.user) and can_view_sensitive_financials(request.user)
     if request.GET.get("bd_panel") or (locked_side == "BD" and can_bd_overview):
-        return _bangladesh_center(request)
+        return _bangladesh_center(request, locked_side)
     scoped = _operations_for_side(scope_finance_operations_for_user(FinanceOperation.objects.all(), request.user), locked_side)
     today = timezone.localdate()
     posted = Q(state=FinanceOperation.STATE_POSTED)

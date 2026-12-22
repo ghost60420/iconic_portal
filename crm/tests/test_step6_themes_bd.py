@@ -164,6 +164,28 @@ class Step6BangladeshTests(TestCase):
             for debit,credit in [('native_debit','native_credit'),('cad_debit','cad_credit'),('bdt_debit','bdt_credit')]:
                 self.assertEqual(sum(getattr(l,debit)-getattr(l,credit) for l in journal.lines.all()),D(0))
 
+    def test_bd_only_finance_default_link_uses_existing_country_scope(self):
+        self.populated()
+        self.client.force_login(self.roles['finance'])
+        url=reverse('finance_operations_center')
+        cache.clear();ContentType.objects.clear_cache();samples=[]
+        for mode in ('cold','warm'):
+            with CaptureQueriesContext(connection) as queries:
+                start=time.perf_counter();response=self.client.get(url)
+                elapsed=round((time.perf_counter()-start)*1000,2)
+            self.assertEqual(response.status_code,200)
+            self.assertTrue(response.context['bd_overview'])
+            self.assertEqual(response.context['currency'],'BDT')
+            self.assertLessEqual(len(queries),10)
+            samples.append((mode,len(queries),elapsed))
+        print('STEP6_DEFAULT_SCOPE_METRIC',json.dumps(samples),flush=True)
+        explicit=self.client.get(url,{'side':'BD'})
+        self.assertEqual(response.context['bd_cards'],explicit.context['bd_cards'])
+        self.assertEqual(self.client.get(url,{'bd_panel':'expenses'}).status_code,200)
+        self.assertEqual(self.client.get(url,{'side':'CA'}).status_code,403)
+        self.client.force_login(self.ceo)
+        self.assertEqual(self.client.get(url,{'bd_panel':'expenses'}).status_code,404)
+
     def test_theme_selector_is_independent_and_invalid_filters_fail_closed(self):
         response=self.client.get(reverse('finance_operations_center'))
         for theme in ('Iconic Luxury','Modern Corporate','Clean Professional'):self.assertContains(response,theme)
