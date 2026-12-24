@@ -21,6 +21,7 @@
   {% if view == "ceo" %}
     <div class="step4-section-heading"><div><p class="step4-eyebrow">MONTH TO DATE / {{ month_start|date:"M Y" }}</p><h2>Sales & financial performance</h2></div><a class="step4-button" href="{% url 'finance_operations_center' %}">Financial Center →</a></div>
     {% include "crm/dashboard/_financial_summary.html" %}
+    {% if can_view_setup_finance %}<details class="step4-panel step4-lazy" data-widget-key="finance" data-widget-url="{% url 'main_dashboard' %}?widget=finance&amp;details=setup" id="step9-ceo-finance-details"><summary><span>Bank readiness, supplier balances, payroll and factory funding<small>Load separate country and currency details</small></span><span class="step4-expand-label">Open</span></summary><div class="step4-widget-body" aria-live="polite"><p class="step4-muted">Open to load current financial records. Unverified balances remain unavailable.</p></div></details>{% endif %}
     <div class="step4-two-column">
       <section class="step4-panel"><div class="step4-section-heading"><h2>Production progress</h2><span>{{ production_total }} orders</span></div>{% include "crm/dashboard/_production_summary.html" %}</section>
       <section class="step4-panel"><h2>Sales team KPI</h2>{% include "crm/dashboard/_team_summary.html" %}</section>

@@ -39,9 +39,11 @@
   @media(max-width:1000px){.fc-grid,.fc-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.fc-split{grid-template-columns:minmax(0,1fr)}}
   @media(max-width:600px){.fc-shell{padding:14px 10px 32px}.fc-grid,.fc-form-grid,.fc-filter-grid,.fc-report-filters{grid-template-columns:1fr}.fc-head{align-items:flex-start;flex-direction:column}.fc-kpi-value{font-size:20px}.fc-table-wrap{max-width:100%;overflow-x:auto}.fc-table{min-width:680px}}
 </style>
-<div class="fc-head">
+{% if not opening_setup_mode %}<div class="fc-head">
   <h1 class="fc-title">Finance Dashboard</h1>
   <span class="fc-status active"><i data-lucide="shield-check"></i>Production</span>
 </div>
 
 <div class="fc-alert" role="note"><strong>Recorded ledger · reconciliation incomplete.</strong> Ledger reports retain the posted journals. Legacy invoices, payroll and opening balances may be incomplete; an empty receivables/payables report is not a confirmed zero balance. Historical funding mapped to expense requires an approved correction, not a silent rewrite. Keep country and currency filters separate; no bank balance is verified by this screen.</div>
+
+{% if can_review_exceptions %}<a class="fc-btn" href="{% url 'finance_operations_center' %}?setup=opening">Opening Balance Setup</a>{% endif %}{% endif %}

@@ -22,6 +22,7 @@ from crm.forms_finance_operations import (
     ExpenseCategoryChoiceField,
     PAYMENT_METHODS,
     CustomerAdjustmentOperationForm,
+    MoneyTransferOperationForm,
     FORM_BY_TYPE,
 )
 from crm.forms_financial_core import ExpenseCategoryForm, FinancialEvidenceUploadForm
@@ -438,6 +439,9 @@ def finance_operations_center(request):
     from django.db.models import F, Sum
     from crm.services.financial_permissions import can_view_financial_core, scope_bank_accounts_for_user
 
+    if request.GET.get("setup") == "opening":
+        from crm.views_financial_core import opening_balance_setup_context_view
+        return opening_balance_setup_context_view(request)
     locked_side = _requested_side(request)
     from crm.services.financial_permissions import can_view_sensitive_financials
     can_bd_overview = "BD" in accessible_financial_sides(request.user) and can_view_sensitive_financials(request.user)
@@ -488,17 +492,25 @@ def finance_operations_center(request):
         ("reports", "Financial Reports", "chart-no-axes-combined", "Open existing reports with country and currency filters.", "View reports", "#financial-reports", can_reports),
         ("outstanding", "Outstanding Customer Balance", "file-clock", "Review unpaid invoices and their age by country and currency.", "View receivables", url("financial_core_ar_aging"), can_reports),
     ]
+    actions.extend([
+        ('transfer', 'International Money Transfer', 'arrow-left-right', 'Track sending and receiving amounts, fees and money in transit. Posting remains disabled.', 'Track transfer', url('finance_operation_create', 'money-transfer'), can_transfer),
+        ('opening', 'Opening Balance Setup', 'clipboard-check', 'Prepare verified December 31 closing balances for January 1, 2027. No automatic posting.', 'Prepare balances', reverse('finance_operations_center') + '?setup=opening', can_create_financial_adjustment(request.user)),
+    ])
     primary_actions = [dict(key=k, title=t, icon=i, description=d, button=b, url=u) for k,t,i,d,b,u,allowed in actions if allowed]
     for card in primary_actions:
         if card["key"] == "bank" and not getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False):
             card["notice"] = "Activation pending"
     bank_states = []
-    if can_bank and locked_side in ("", "CA") and "CA" in accessible_financial_sides(request.user):
-        rows = scope_bank_accounts_for_user(CashBankAccount.objects.filter(gl_account__system_key__in=("RBC_BANK", "SCOTIABANK_BANK")), request.user).values("gl_account__system_key", "gl_account__code", "gl_account__account_type", "gl_account__subtype", "gl_account__is_active", "is_active", "side", "currency", "kind")
+    if can_bank:
+        from crm.services.chart_of_accounts import STEP9_INSTRUMENTS, STEP9_INSTRUMENT_KEYS
+        rows = scope_bank_accounts_for_user(CashBankAccount.objects.filter(gl_account__system_key__in=STEP9_INSTRUMENT_KEYS), request.user).values("gl_account__system_key", "gl_account__code", "gl_account__account_type", "gl_account__subtype", "gl_account__is_active", "is_active", "side", "currency", "kind")
         configured = {row["gl_account__system_key"]: row for row in rows}
-        for key, name, code, purpose in (("RBC_BANK", "RBC Royal Bank", "1021", "Proposed primary Canadian bank"), ("SCOTIABANK_BANK", "Scotiabank", "1022", "Proposed secondary Canadian bank")):
+        for code, key, name, kind, side, currency in STEP9_INSTRUMENTS:
+            if side not in accessible_financial_sides(request.user) or locked_side and side != locked_side:
+                continue
+            purpose = f'{side} / {currency} — separate native balance; verification pending'
             row = configured.get(key)
-            active = bool(row and row["is_active"] and row["gl_account__is_active"] and row["gl_account__account_type"] == "ASSET" and row["gl_account__subtype"] == "BANK" and row["side"] == "CA" and row["currency"] == "CAD" and row["kind"] == "BANK" and row["gl_account__code"] == code and getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False))
+            active = bool(row and row["is_active"] and row["gl_account__is_active"] and row["gl_account__account_type"] == "ASSET" and row["gl_account__subtype"] == ("CASH" if kind == "CASH" else "BANK") and row["side"] == side and row["currency"] == currency and row["kind"] == kind and row["gl_account__code"] == code and getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False))
             bank_states.append(dict(name=name, code=row["gl_account__code"] if row else code, purpose=purpose, status="Available for eligible transactions" if active else "Inactive — verification required" if row else "Not configured", active=active))
     recent = _operations_for_side(scope_finance_operations_for_user(FinanceOperation.objects.select_related("customer", "supplier", "invoice"), request.user), locked_side).order_by("-created_at")[:8]
     setup = _setup_snapshot()
@@ -536,6 +548,8 @@ def _form_for_request(request, workflow, *, bind=True, locked_side="", initial=N
         "locked_side": locked_side,
         "initial": initial,
     }
+    if form_class is MoneyTransferOperationForm:
+        kwargs['setup_tracking'] = not bool(request.GET.get('draft')) or bool((initial or {}).get('setup_tracking_only'))
     if form_class is CustomerAdjustmentOperationForm:
         kwargs["initial_kind"] = workflow["operation_type"]
     return form_class(**kwargs)
@@ -544,7 +558,7 @@ def _form_for_request(request, workflow, *, bind=True, locked_side="", initial=N
 def _draft_form_initial(operation):
     saved = operation.details.get("_draft_form_values") if operation else None
     if saved:
-        return saved
+        return {**saved, 'setup_tracking_only': bool(operation.details.get('setup_tracking_only'))}
     if not operation:
         return None
     return {
@@ -661,6 +675,9 @@ def finance_operation_create(request, workflow_slug):
     missing_document_confirmation = False
     if request.method == "POST" and form.is_valid():
         action = request.POST.get("action") or "submit"
+        if getattr(form, 'setup_tracking', False) and action != 'draft':
+            form.add_error(None, 'Prepared transfers can be saved as drafts only. Posting and activation await accountant confirmation.')
+            action = 'blocked'
         if action not in {"draft", "submit"}:
             form.add_error(None, "Please choose Save Draft or Submit for Approval.")
         else:

@@ -171,7 +171,7 @@
         {% elif guidance_key == 'PAYROLL' %}Pay period, staff or department, approved amounts, and payment details. Reference and evidence are optional.
         {% elif guidance_key == 'PRODUCTION_COST' %}Production order, cost category, supplier, date, and actual amount. Purpose and evidence are optional.
         {% elif guidance_key == 'FACTORY_DAILY_COST' %}Production order, actual days, saved daily rate, and date. Purpose and evidence are optional.
-        {% elif guidance_key == 'ACCOUNT_TRANSFER' %}Transfer type, date, company accounts, sent amount, and actual received amount. For cross-country transfers, add the provider and any separate fee. Reference, purpose, and evidence are optional.
+        {% elif guidance_key == 'ACCOUNT_TRANSFER' %}Transfer type, date, sending and receiving accounts, sent amount, currencies, expected receipt, reference, purpose and status. Add the actual receipt and confirmation when received, plus the provider and separate fee. Evidence is optional; posting remains disabled for new tracking drafts.
         {% elif guidance_key == 'BANK_DEPOSIT' or guidance_key == 'CASH_DEPOSIT' or guidance_key == 'BANK_WITHDRAWAL' or guidance_key == 'CASH_WITHDRAWAL' %}Date, company account, and amount. Source, purpose, reference, and evidence are optional where the workflow permits.
         {% elif guidance_key == 'BANK_FEE' or guidance_key == 'PROCESSOR_FEE' %}Date, company account, and fee amount. Reference, purpose, and statement evidence are optional.
         {% elif guidance_key == 'OWNER_INVESTMENT' or guidance_key == 'OWNER_WITHDRAWAL' %}Date, company account, owner, and amount. Reference, purpose, and supporting evidence are optional.

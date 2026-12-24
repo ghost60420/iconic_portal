@@ -1,5 +1,5 @@
 {% load crm_groups %}
-{% if widget == "finance" %}{% include "crm/dashboard/_financial_summary.html" %}
+{% if widget == "finance" %}{% if setup_only %}{% include "crm/dashboard/_financial_setup_summary.html" %}{% else %}{% include "crm/dashboard/_financial_summary.html" %}{% endif %}
 {% elif widget == "team" %}{% include "crm/dashboard/_team_summary.html" %}
 {% elif widget == "production" %}
   {% if production_rows != None %}{% include "crm/dashboard/_production_summary.html" %}{% endif %}

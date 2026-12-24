@@ -799,7 +799,7 @@ BD_EXPENSE_TYPES = (FinancialAccount.TYPE_COGS, FinancialAccount.TYPE_OPERATING_
 BD_PAYROLL_KEYS = ('BANGLADESH_SALARIES', 'BONUSES', 'OVERTIME', 'PAYROLL_TAXES')
 
 
-def bangladesh_center_lines(filters, currency):
+def bangladesh_center_lines(filters, currency=None):
     """Use the Financial Core ledger scope; never merge legacy/operation mirrors."""
     from crm.models import FinanceOperation
     transfers = FinanceOperation.objects.filter(operation_type=FinanceOperation.TYPE_ACCOUNT_TRANSFER)
@@ -819,7 +819,8 @@ def bangladesh_center_lines(filters, currency):
     fee_lines = (Q(journal_id__in=fees.values('pk'), native_debit__gt=0) |
                  Q(journal__reverses_id__in=fees.values('pk'), native_credit__gt=0))
     fee_lines &= Q(account__account_type__in=BD_EXPENSE_TYPES)
-    return _line_scope(filters).filter(journal__currency=currency).filter(~transfer_lines | fee_lines)
+    lines = _line_scope(filters).filter(~transfer_lines | fee_lines)
+    return lines.filter(journal__currency=currency) if currency else lines
 
 
 def bangladesh_center_funding(start, end):

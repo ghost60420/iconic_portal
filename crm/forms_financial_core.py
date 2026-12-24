@@ -141,6 +141,16 @@ class HistoricalExchangeRateForm(CoreModelForm):
 
 
 class CashBankAccountForm(CoreModelForm):
+    def clean(self):
+        c = super().clean()
+        from crm.services.chart_of_accounts import STEP9_INSTRUMENT_KEYS
+        account = c.get('gl_account')
+        if account and account.system_key in STEP9_INSTRUMENT_KEYS and c.get('is_active'):
+            self.add_error('is_active', 'Unverified account activation is disabled. Complete reconciliation and obtain separate written CEO activation approval.')
+        if self.instance.pk and self.instance.gl_account_id and account and self.instance.gl_account_id != account.pk:
+            self.add_error('gl_account', 'Existing bank mappings must not be changed through setup. Submit a separately approved mapping review.')
+        return c
+
     class Meta:
         model = CashBankAccount
         fields = ("name", "kind", "side", "currency", "gl_account", "institution_name", "masked_reference", "is_active")
@@ -353,6 +363,8 @@ class FinancialAdjustmentProposalForm(CoreModelForm):
     def __init__(self, *args, exception=None, user=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.exception = exception
+        for name in ("native_amount", "rate_to_cad", "rate_to_bdt", "debit_account", "credit_account"):
+            self.fields[name].required = True
         self.fields["debit_account"].queryset = FinancialAccount.objects.filter(
             is_active=True, system_key__isnull=False
         ).order_by("code")
@@ -530,3 +542,125 @@ class BankOpeningBalanceProposalForm(forms.Form):
                               "statement_balance": str(amount), "currency": bank.currency},
             )
         return cleaned
+
+
+# One setup mode in the existing Financial Center; no separate accounting ledger.
+OPENING_BALANCE_KINDS = (
+    ('BANK_CASH', 'Bank, cash, mobile or clearing account'),
+    ('RECEIVABLE', 'Outstanding customer invoice / balance'),
+    ('PAYABLE', 'Outstanding supplier bill / balance'),
+    ('SALARY', 'Outstanding employee salary / wages / overtime'),
+    ('CUSTOMER_DEPOSIT', 'Customer deposit (not earned revenue)'),
+    ('SUPPLIER_ADVANCE', 'Supplier advance'),
+    ('OWNER_LOAN', 'Owner loan / shareholder advance'),
+    ('OWNER_INVESTMENT', 'Owner investment'),
+    ('INVENTORY', 'Inventory'), ('FIXED_ASSET', 'Fixed asset'),
+    ('OTHER_ASSET', 'Other asset'), ('LIABILITY', 'Other liability'),
+    ('EQUITY', 'Opening equity'),
+    ('AR_CONTROL', 'Receivables control total — reconciliation only'),
+    ('AP_CONTROL', 'Payables control total — reconciliation only'),
+)
+
+
+class OpeningBalanceSetupForm(forms.Form):
+    balance_kind = forms.ChoiceField(choices=OPENING_BALANCE_KINDS)
+    side = forms.ChoiceField(label='Country / entity', choices=(('CA', 'Canada'), ('BD', 'Bangladesh')))
+    currency = forms.ChoiceField(choices=(('CAD', 'CAD'), ('USD', 'USD'), ('BDT', 'BDT')))
+    closing_date = forms.DateField(label='Closing balance date', initial='2026-12-31', widget=forms.DateInput(attrs={'type': 'date'}))
+    balance_status = forms.ChoiceField(label='Amount status', choices=(('MISSING', 'Missing — not yet provided'), ('AMOUNT', 'Amount provided'), ('ZERO', 'Confirmed zero — enter 0 explicitly')))
+    native_amount = forms.DecimalField(label='Closing amount', max_digits=18, decimal_places=2, min_value=0, required=False)
+    bank_account = forms.ModelChoiceField(queryset=CashBankAccount.objects.none(), required=False, label='Bank / cash instrument')
+    balance_account = forms.ModelChoiceField(queryset=FinancialAccount.objects.none(), required=False, label='Balance ledger account')
+    balance_direction = forms.ChoiceField(required=False, choices=(('', 'Accountant must confirm'), ('DEBIT', 'Debit balance'), ('CREDIT', 'Credit balance')))
+    offset_account = forms.ModelChoiceField(queryset=FinancialAccount.objects.none(), required=False, label='Accountant-confirmed offset (if a journal is required)')
+    customer = forms.ModelChoiceField(queryset=Customer.objects.none(), required=False)
+    invoice = forms.ModelChoiceField(queryset=Invoice.objects.none(), required=False, label='Existing customer invoice (if already recorded)')
+    supplier = forms.ModelChoiceField(queryset=Supplier.objects.none(), required=False)
+    supplier_bill = forms.ModelChoiceField(queryset=SupplierBill.objects.none(), required=False, label='Existing supplier bill (if already recorded)')
+    employee_reference = forms.CharField(required=False, max_length=120, label='Employee / owner / asset reference')
+    source_reference = forms.CharField(required=False, max_length=120, label='Original statement, invoice or bill reference')
+    rate_to_cad = forms.DecimalField(label='Verified CAD per currency unit', required=False, max_digits=20, decimal_places=10, min_value=Decimal('0.0000000001'))
+    rate_to_bdt = forms.DecimalField(label='Verified BDT per currency unit', required=False, max_digits=20, decimal_places=10, min_value=Decimal('0.0000000001'))
+    notes = forms.CharField(required=False, widget=forms.Textarea(attrs={'rows': 3}))
+    reconciliation_notes = forms.CharField(required=False, widget=forms.Textarea(attrs={'rows': 3}), help_text='Explain which existing invoices, bills, payments and journal balances are already included. Do not enter them twice.')
+    supporting_document = forms.FileField(required=False, help_text='Optional for a draft. A closing statement, signed cash count or balance schedule is required for accountant verification; this need not be a receipt.')
+    revision = forms.IntegerField(required=False, widget=forms.HiddenInput)
+    draft_token = forms.UUIDField(widget=forms.HiddenInput)
+
+    def __init__(self, *args, user=None, **kwargs):
+        from crm.forms_finance_operations import _customers_for_sides
+        from crm.services.financial_permissions import scope_invoices_for_user
+        import uuid
+        super().__init__(*args, **kwargs)
+        sides = accessible_financial_sides(user)
+        self.fields['side'].choices = [p for p in self.fields['side'].choices if p[0] in sides]
+        accounts = FinancialAccount.objects.exclude(system_key__isnull=True).exclude(system_key='').order_by('code')
+        self.fields['balance_account'].queryset = accounts.filter(account_type__in=('ASSET', 'LIABILITY', 'EQUITY'))
+        self.fields['offset_account'].queryset = accounts.filter(is_active=True)
+        self.fields['bank_account'].queryset = CashBankAccount.objects.filter(side__in=sides, gl_account__account_type='ASSET').select_related('gl_account').order_by('side', 'currency', 'name')
+        self.fields['customer'].queryset = _customers_for_sides(sides).order_by('pk')
+        self.fields['supplier'].queryset = Supplier.objects.filter(side__in=sides, is_active=True).order_by('name')
+        self.fields['invoice'].queryset = scope_invoices_for_user(Invoice.objects.filter(is_archived=False).exclude(status='cancelled'), user).select_related('customer').order_by('invoice_number')
+        self.fields['supplier_bill'].queryset = SupplierBill.objects.filter(side__in=sides).select_related('supplier').order_by('bill_number')
+        self.fields['bank_account'].label_from_instance = lambda row: f'{row.name} / {row.side} / {row.currency} — {"active configuration" if row.is_active else "inactive; verification pending"}'
+        self.fields['invoice'].label_from_instance = lambda row: f'{row.invoice_number} / {row.currency}'
+        self.fields['supplier_bill'].label_from_instance = lambda row: f'{row.bill_number} / {row.currency}'
+        for name in ('bank_account', 'balance_account', 'offset_account', 'customer', 'supplier', 'invoice', 'supplier_bill'):
+            self.fields[name].widget.attrs.update({'class': 'form-select crm-searchable-select', 'data-search-placeholder': 'Search existing records'})
+        if not self.is_bound:
+            self.initial.setdefault('draft_token', uuid.uuid4())
+            self.initial.setdefault('balance_status', 'MISSING')
+        for field in self.fields.values():
+            field.widget.attrs.setdefault('class', 'form-select' if isinstance(field.widget, forms.Select) else 'form-control')
+
+    def clean(self):
+        from datetime import date
+        c = super().clean()
+        if c.get('closing_date') != date(2026, 12, 31):
+            self.add_error('closing_date', 'Use the verified closing balance as of December 31, 2026. Accounting starts January 1, 2027.')
+        amount, status = c.get('native_amount'), c.get('balance_status')
+        if status == 'MISSING' and amount is not None:
+            self.add_error('native_amount', 'Select Amount provided or Confirmed zero; missing balances must stay blank.')
+        if status == 'ZERO' and amount != Decimal('0'):
+            self.add_error('native_amount', 'Enter 0 explicitly only when the source confirms a zero balance.')
+        if status == 'AMOUNT' and (amount is None or amount <= 0):
+            self.add_error('native_amount', 'Enter the positive source amount, or choose Confirmed zero.')
+        bank, account = c.get('bank_account'), c.get('balance_account')
+        if bank:
+            if c.get('balance_kind') != 'BANK_CASH' or bank.side != c.get('side') or bank.currency != c.get('currency'):
+                self.add_error('bank_account', 'The instrument must match this bank/cash balance, country and currency.')
+            if account and account.pk != bank.gl_account_id:
+                self.add_error('balance_account', 'Use the selected instrument’s existing ledger mapping.')
+            c['balance_account'] = account = bank.gl_account
+        kind = c.get('balance_kind')
+        keys = {'RECEIVABLE': 'ACCOUNTS_RECEIVABLE', 'AR_CONTROL': 'ACCOUNTS_RECEIVABLE', 'PAYABLE': 'ACCOUNTS_PAYABLE', 'AP_CONTROL': 'ACCOUNTS_PAYABLE', 'CUSTOMER_DEPOSIT': 'CUSTOMER_DEPOSITS', 'SUPPLIER_ADVANCE': 'SUPPLIER_ADVANCES', 'SALARY': 'PAYROLL_PAYABLE', 'OWNER_LOAN': 'LOANS_PAYABLE', 'OWNER_INVESTMENT': 'OWNER_INVESTMENT', 'INVENTORY': 'INVENTORY'}
+        if account and kind in keys and account.system_key != keys[kind]:
+            self.add_error('balance_account', 'Select the existing corresponding control account.')
+        types = {'BANK_CASH': ('ASSET',), 'SALARY': ('LIABILITY',), 'OWNER_LOAN': ('LIABILITY',), 'OWNER_INVESTMENT': ('EQUITY',), 'INVENTORY': ('ASSET',), 'FIXED_ASSET': ('ASSET',), 'OTHER_ASSET': ('ASSET',), 'LIABILITY': ('LIABILITY',), 'EQUITY': ('EQUITY',)}
+        if account and kind in types and account.account_type not in types[kind]:
+            self.add_error('balance_account', 'This account type does not match the balance kind.')
+        if account and kind == 'FIXED_ASSET' and account.subtype != 'FIXED_ASSET':
+            self.add_error('balance_account', 'Use an existing fixed-asset account for equipment, machinery or vehicles.')
+        if account and c.get('offset_account') == account:
+            self.add_error('offset_account', 'Balance and offset accounts must differ.')
+        customer, supplier = c.get('customer'), c.get('supplier')
+        if customer:
+            from crm.forms_finance_operations import _customer_side
+            if _customer_side(customer) and _customer_side(customer) != c.get('side'):
+                self.add_error('customer', 'This customer belongs to the other country.')
+        if customer and kind not in ('RECEIVABLE', 'CUSTOMER_DEPOSIT'):
+            self.add_error('customer', 'Customer selection belongs to a customer balance or deposit.')
+        if supplier and (supplier.side != c.get('side') or kind not in ('PAYABLE', 'SUPPLIER_ADVANCE')):
+            self.add_error('supplier', 'Select a supplier from this country for a payable or supplier advance.')
+        for name, party, party_field in (('invoice', customer, 'customer_id'), ('supplier_bill', supplier, 'supplier_id')):
+            row = c.get(name)
+            if row and (not party or getattr(row, party_field) != party.pk or row.currency != c.get('currency')):
+                self.add_error(name, 'The existing document must match the selected party and currency.')
+        if c.get('invoice'):
+            from crm.services.payment_reconciliation import invoice_payment_side
+            if invoice_payment_side(c['invoice']) != c.get('side'):
+                self.add_error('invoice', 'The invoice must belong to this business country.')
+        for code, field in (('CAD', 'rate_to_cad'), ('BDT', 'rate_to_bdt')):
+            if c.get('currency') == code and c.get(field) is not None and c[field] != 1:
+                self.add_error(field, 'The rate to the same currency must equal 1.')
+        return c

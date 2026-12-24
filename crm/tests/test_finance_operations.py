@@ -292,8 +292,8 @@ class FinanceOperationsTests(TestCase):
                     continue
                 form = response.context["form"]
                 self.assertFalse(form.fields["supporting_document"].required)
-                self.assertFalse(form.fields["reference"].required)
-                self.assertFalse(form.fields["business_purpose"].required)
+                self.assertEqual(form.fields["reference"].required, slug == "money-transfer")
+                self.assertEqual(form.fields["business_purpose"].required, slug == "money-transfer")
                 self.assertFalse(form.fields["notes"].required)
                 self.assertContains(response, "Save Draft")
                 self.assertContains(response, "* Required before submission")

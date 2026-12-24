@@ -40,7 +40,7 @@ def modern_financial_summary(user, *, today, start_date=None, end_date=None):
     Unassigned legacy invoice regions stay unassigned, never inferred from money.
     """
     from crm.services.financial_permissions import accessible_financial_sides, scope_invoices_for_user
-    from crm.services.financial_reporting import _line_scope, ReportFilters
+    from crm.services.financial_reporting import bangladesh_center_lines, ReportFilters
     from crm.services.historical_dates import with_invoice_reporting_date
 
     sides = accessible_financial_sides(user)
@@ -64,17 +64,22 @@ def modern_financial_summary(user, *, today, start_date=None, end_date=None):
         bucket["rows"][currency] = {"currency": currency, "sales": row["sales"] or Decimal("0"),
             "invoice_count": row["invoice_count"], "outstanding": row["outstanding"] or Decimal("0"),
             "revenue": None, "expenses": None}
-    lines = _line_scope(ReportFilters(start_date=month_start, end_date=period_end)).filter(journal__side__in=sides)
+    lines = bangladesh_center_lines(ReportFilters(start_date=month_start, end_date=period_end)).filter(journal__side__in=sides)
     for row in lines.values("journal__side", "journal__currency").annotate(
         revenue=Sum(F("native_credit") - F("native_debit"), filter=Q(account__account_type="REVENUE")),
         expenses=Sum(F("native_debit") - F("native_credit"), filter=Q(account__account_type__in=("COGS", "OPERATING_EXPENSE", "OTHER_EXPENSE"))),
+        production_cost=Sum(F("native_debit") - F("native_credit"), filter=Q(account__account_type="COGS")),
+        operating_cost=Sum(F("native_debit") - F("native_credit"), filter=Q(account__account_type__in=("OPERATING_EXPENSE", "OTHER_EXPENSE"))),
     ).order_by():
         currency = row["journal__currency"]
         if currency not in CURRENCIES:
             continue
         record = countries[row["journal__side"]]["rows"].setdefault(currency,
             {"currency": currency, "sales": Decimal("0"), "invoice_count": 0, "outstanding": Decimal("0")})
-        record.update(revenue=row["revenue"], expenses=row["expenses"])
+        record.update(revenue=row["revenue"], expenses=row["expenses"], production_cost=row["production_cost"],
+            operating_cost=row["operating_cost"],
+            recorded_result=(row["revenue"] or Decimal("0")) - (row["expenses"] or Decimal("0")),
+            daily_operating_cost=(row["operating_cost"] / max(1, (period_end-month_start).days+1)) if row["operating_cost"] is not None else None)
     output = list(countries.values())
     if unassigned["rows"]:
         output.append(unassigned)
@@ -114,10 +119,52 @@ def modern_team_summary(today):
 
 def build_modern_ceo_context(user, *, today):
     from crm.services.operations_dashboard import _approval_summary
+    from crm.services.financial_permissions import can_view_bank_details
 
     return {**modern_financial_summary(user, today=today),
             **modern_production_summary(ProductionOrder.objects.all(), today),
-            "approvals": _approval_summary(user), "team_rows": modern_team_summary(today)}
+            "approvals": _approval_summary(user), "team_rows": modern_team_summary(today),
+            "can_view_setup_finance": can_view_bank_details(user)}
+
+
+def financial_setup_summary(user, *, start, end):
+    """One batched read for the existing optional finance widget, never balances inferred from drafts."""
+    from django.contrib.auth import get_user_model
+    from django.core.exceptions import PermissionDenied
+    from crm.models import CashBankAccount, SupplierBill, FinanceOperation, QuickCostingTimelineSnapshot
+    from crm.services.financial_permissions import (accessible_financial_sides, can_view_bank_details,
+        can_view_payroll_detail, scope_supplier_bills_for_user, scope_finance_operations_for_user)
+    from crm.services.financial_reporting import _line_scope, ReportFilters
+    from crm.services.platform_tools import display_rows_subquery, display_rows, display_values
+    if not can_view_bank_details(user):
+        raise PermissionDenied("Existing bank and financial reporting permission is required.")
+    sides = accessible_financial_sides(user)
+    banks = CashBankAccount.objects.filter(side__in=sides, gl_account__account_type='ASSET').select_related('gl_account').order_by('side', 'currency', 'name')
+    payables = scope_supplier_bills_for_user(SupplierBill.objects.all(), user).filter(
+        approval_status='APPROVED', bill_date__lte=end).values('side', 'currency').annotate(amount=Sum('remaining_amount')).order_by()
+    salaries = _line_scope(ReportFilters(as_of_date=end)).filter(journal__side__in=sides,
+        account__system_key='PAYROLL_PAYABLE').values('journal__side', 'journal__currency').annotate(
+        amount=Sum(F('native_credit') - F('native_debit'))).order_by()
+    funding = scope_finance_operations_for_user(FinanceOperation.objects.all(), user).filter(
+        operation_type=FinanceOperation.TYPE_ACCOUNT_TRANSFER, from_account__side='CA', to_account__side='BD',
+        transaction_date__range=(start, end)).exclude(state__in=('REJECTED', 'REVERSED')).values(
+        'currency', 'details__transfer_status').annotate(amount=Sum('total_amount'), transfers=Count('pk')).order_by()
+    costing_fields = ('quick_costing_id', 'source_default__side', 'quick_costing__currency', 'daily_cost_currency',
+        'estimated_timeline_cost', 'actual_timeline_cost', 'estimated_profit', 'actual_profit')
+    costing = QuickCostingTimelineSnapshot.objects.filter(source_default__side__in=sides,
+        locked_at__isnull=False).values(*costing_fields).order_by('-locked_at', '-pk')[:25]
+    packed = {'banks': display_rows_subquery(banks), 'payables': display_rows_subquery(payables, values=('side', 'currency', 'amount')),
+        'funding': display_rows_subquery(funding, values=('currency', 'details__transfer_status', 'amount', 'transfers')),
+        'costing': display_rows_subquery(costing, values=costing_fields)}
+    if can_view_payroll_detail(user):
+        packed['salaries'] = display_rows_subquery(salaries, values=('journal__side', 'journal__currency', 'amount'))
+    payload = get_user_model().objects.filter(pk=user.pk).annotate(**packed).values(*packed).get()
+    return {'setup_banks': display_rows(payload['banks'], CashBankAccount),
+        'setup_payables': display_values(payload['payables'], payables),
+        'setup_salaries': display_values(payload.get('salaries'), salaries),
+        'setup_payroll_permitted': can_view_payroll_detail(user),
+        'setup_costing': display_values(payload['costing'], costing),
+        'setup_funding': display_values(payload['funding'], funding)}
 
 
 def _decimal(value):

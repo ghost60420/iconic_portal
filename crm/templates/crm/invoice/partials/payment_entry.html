@@ -70,6 +70,23 @@
               <button class="pay-save" type="submit" name="action" value="submit">Submit for verification</button>
             </div>
           </form>
+          {{ payment_form.payment_account_defaults|json_script:"step9-payment-defaults" }}
+          <script>
+          document.addEventListener('DOMContentLoaded', () => {
+            const method = document.getElementById('id_payment_method');
+            const account = document.getElementById('id_payment_account');
+            const node = document.getElementById('step9-payment-defaults');
+            if (!method || !account || !node) return;
+            const defaults = JSON.parse(node.textContent) || {};
+            method.addEventListener('change', () => {
+              const value = String(defaults[method.value] || '');
+              if (value && Array.from(account.options).some(option => option.value === value)) {
+                account.value = value;
+                account.dispatchEvent(new Event('change', {bubbles: true}));
+              }
+            });
+          });
+          </script>
         </div>
       </div>
     {% endif %}

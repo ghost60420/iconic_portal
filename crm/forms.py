@@ -1990,6 +1990,8 @@ class InvoicePaymentForm(forms.ModelForm):
             accounts = bank_choices_for_date(accounts, bank_date)
             self.fields["payment_account"].queryset = accounts
             eligible_accounts = list(accounts)
+            from crm.services.financial_permissions import verified_payment_defaults
+            self.payment_account_defaults = verified_payment_defaults(eligible_accounts, side=invoice_side, currency=invoice_currency)
             account_choices = [(account.pk, str(account)) for account in eligible_accounts]
             self.fields["payment_account"].choices = [("", "Select receiving account"), *account_choices]
             if not self.instance.pk:
@@ -2004,6 +2006,10 @@ class InvoicePaymentForm(forms.ModelForm):
                 ]
                 self.fields["payment_method"].choices = available_methods
                 self.fields["payment_method"].initial = available_methods[0][0] if available_methods else ""
+                if not self.is_bound and "payment_account" not in self.initial:
+                    default = self.payment_account_defaults.get(self.initial.get("payment_method", self.fields["payment_method"].initial))
+                    if default:
+                        self.initial["payment_account"] = default
                 self.fields["payment_method"].error_messages["invalid_choice"] = (
                     "This payment method is unavailable: no eligible receiving account is configured for this invoice's country and currency. Ask Finance to confirm the account and asset mapping."
                 )

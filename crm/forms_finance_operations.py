@@ -1266,7 +1266,7 @@ class BankCashOperationForm(FinanceOperationForm):
             operation_type == FinanceOperation.TYPE_ACCOUNT_TRANSFER
             and cleaned.get("transfer_type") in {TRANSFER_TYPE_CA_TO_BD, TRANSFER_TYPE_BD_TO_CA}
         )
-        if destination and source and destination.currency != source.currency and not is_actual_cross_country:
+        if destination and source and destination.currency != source.currency and not is_actual_cross_country and not getattr(self, 'setup_tracking', False):
             if not cleaned.get("destination_amount"):
                 self.add_error("destination_amount", "Cross-currency transfers require the evidenced destination amount.")
             elif cleaned.get("amount") and cleaned.get("transaction_date"):
@@ -1337,9 +1337,11 @@ class MoneyTransferOperationForm(BankCashOperationForm):
     fee_currency = forms.ChoiceField(choices=CURRENCIES, required=False)
     business_purpose = forms.ChoiceField(choices=TRANSFER_PURPOSE_CHOICES, required=False, label="Purpose")
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, setup_tracking=False, **kwargs):
+        self.setup_tracking = setup_tracking
+        self.tracking_visible = setup_tracking or transfer_receipt_tracking_enabled()
         super().__init__(*args, **kwargs)
-        if not transfer_receipt_tracking_enabled():
+        if not self.tracking_visible:
             for name in ("transfer_status", "expected_receiving_amount", "receiving_confirmed"):
                 self.fields.pop(name)
         else:
@@ -1349,15 +1351,26 @@ class MoneyTransferOperationForm(BankCashOperationForm):
         accessible_sides = accessible_financial_sides(self.user)
         accounts = scope_bank_accounts_for_user(
             CashBankAccount.objects.filter(
-                is_active=True, gl_account__is_active=True,
                 gl_account__account_type=FinancialAccount.TYPE_ASSET,
                 gl_account__system_key__isnull=False,
             ).exclude(gl_account__system_key="").select_related("gl_account"), self.user
         ).filter(side__in=accessible_sides).order_by("side", "name")
+        if not setup_tracking:
+            accounts = accounts.filter(is_active=True, gl_account__is_active=True)
+        else:
+            self.fields['business_purpose'].required = True
         self.fields["from_account"].queryset = accounts
         self.fields["to_account"].queryset = accounts
-        self._prepare_bank_choice("from_account")
-        self._prepare_bank_choice("to_account", default=False)
+        if setup_tracking:
+            from django.forms.models import ModelChoiceIteratorValue
+            available = list(accounts)
+            for name in ('from_account', 'to_account'):
+                field = self.fields[name]
+                field.choices = [('', field.empty_label or 'Select account')] + [
+                    (ModelChoiceIteratorValue(row.pk, row), field.label_from_instance(row)) for row in available]
+        else:
+            self._prepare_bank_choice("from_account", default=False)
+            self._prepare_bank_choice("to_account", default=False)
         self.fields["transaction_date"].label = "Transaction Date"
         self.fields["from_account"].label = "From Account"
         self.fields["to_account"].label = "Destination Account"
@@ -1405,10 +1418,8 @@ class MoneyTransferOperationForm(BankCashOperationForm):
         destination_currency = destination.currency
         if source_currency == destination_currency:
             if money(amount_sent) != money(amount_received):
-                self.add_error(
-                    "destination_amount",
-                    "Same-currency transfers must record the same principal amount on both sides.",
-                )
+                if not self.setup_tracking:
+                    self.add_error("destination_amount", "Same-currency transfers must record the same principal amount on both sides.")
                 return
         else:
             if source_currency == "CAD":
@@ -1460,7 +1471,7 @@ class MoneyTransferOperationForm(BankCashOperationForm):
         if not source or not destination or not transfer_type:
             return cleaned
 
-        if transfer_receipt_tracking_enabled():
+        if self.tracking_visible:
             status = cleaned.get("transfer_status")
             if status == "RECEIVED" and (not cleaned.get("receiving_confirmed") or not cleaned.get("destination_amount")):
                 self.add_error("receiving_confirmed", "Confirm the actual received amount before submission.")
@@ -1495,7 +1506,7 @@ class MoneyTransferOperationForm(BankCashOperationForm):
                 )
             if self.locked_side and self.locked_side != source_side:
                 self.add_error("transfer_type", "This direction must start from the selected country Finance page.")
-            if not cleaned.get("destination_amount") and (not transfer_receipt_tracking_enabled() or cleaned.get("transfer_status") == "RECEIVED"):
+            if not cleaned.get("destination_amount") and (not self.tracking_visible or cleaned.get("transfer_status") == "RECEIVED"):
                 self.add_error("destination_amount", "Please enter the actual amount received.")
             if not cleaned.get("transfer_service"):
                 self.add_error("transfer_service", "Please select the transfer service.")
@@ -1524,7 +1535,8 @@ class MoneyTransferOperationForm(BankCashOperationForm):
             and cleaned.get("destination_amount")
             and cleaned.get("transaction_date")
         ):
-            self._derive_cross_country_snapshots(cleaned, source, destination)
+            if not self.setup_tracking:
+                self._derive_cross_country_snapshots(cleaned, source, destination)
         return cleaned
 
     def build_operation(self):
@@ -1533,7 +1545,7 @@ class MoneyTransferOperationForm(BankCashOperationForm):
         destination = cleaned["to_account"]
         transfer_type = cleaned["transfer_type"]
         destination_amount = cleaned.get("destination_amount")
-        if not transfer_receipt_tracking_enabled():
+        if not self.tracking_visible:
             destination_amount = destination_amount or cleaned["amount"]
         effective_rate = destination_amount / cleaned["amount"] if destination_amount else None
         transfer_type_display = dict(TRANSFER_TYPE_CHOICES)[transfer_type]
@@ -1580,11 +1592,15 @@ class MoneyTransferOperationForm(BankCashOperationForm):
                 "destination_side": destination.side,
             },
         )
-        if transfer_receipt_tracking_enabled():
+        if self.tracking_visible:
             operation.details.update(tracking_version=1, transfer_status=cleaned["transfer_status"],
                 accounting_treatment="INTERCOMPANY_ADVANCE" if (source.side, destination.side) == ("CA", "BD") else "INTERNAL_TRANSFER",
                 expected_receiving_amount=str(cleaned["expected_receiving_amount"]),
                 receiving_confirmed=cleaned.get("receiving_confirmed", False))
+        if self.setup_tracking:
+            operation.details['setup_tracking_only'] = True
+            operation.details['receipt_difference'] = str(destination_amount - cleaned['expected_receiving_amount']) if destination_amount is not None else None
+            operation.details['posting_status'] = 'DISABLED — accountant treatment and separate activation required'
         operation.business_purpose = purpose_display
         return operation
 

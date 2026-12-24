@@ -596,6 +596,8 @@ _DRAFT_INPUT_FIELDS = (
 
 
 def _validate_prospective_operation(operation, *, ready=False, actor=None, stamp_receipt=False):
+    if ready and operation.details.get('setup_tracking_only'):
+        raise FinanceOperationError('International transfer posting is disabled pending accountant confirmation and separate activation approval.')
     from crm.services.financial_permissions import validate_bank_tracking_date, bank_tracking_enabled, transfer_receipt_tracking_enabled, BANK_TRACKING_START
     # Future cross-entity posting must stay blocked even if optional UI switches are off.
     if ready and operation.operation_type == FinanceOperation.TYPE_ACCOUNT_TRANSFER and operation.transaction_date >= BANK_TRACKING_START:
@@ -610,7 +612,8 @@ def _validate_prospective_operation(operation, *, ready=False, actor=None, stamp
         return
     for account in (operation.from_account, operation.to_account):
         try:
-            validate_bank_tracking_date(account, operation.transaction_date)
+            if not operation.details.get("setup_tracking_only"):
+                validate_bank_tracking_date(account, operation.transaction_date)
         except ValueError as exc:
             raise FinanceOperationError(str(exc)) from exc
     if operation.operation_type != FinanceOperation.TYPE_ACCOUNT_TRANSFER:
@@ -758,6 +761,16 @@ def save_draft_operation(operation, *, actor, existing=None):
     editor = _actor(actor)
     _check_operation_access(operation, editor)
     _validate_prospective_operation(operation, actor=editor, stamp_receipt=True)
+    if operation.details.get('setup_tracking_only'):
+        if not operation.reference.strip():
+            raise FinanceOperationError('Use the original transaction reference to prevent duplicate transfer drafts.')
+        CashBankAccount.objects.select_for_update().get(pk=operation.from_account_id)
+        duplicates = FinanceOperation.objects.filter(operation_type=FinanceOperation.TYPE_ACCOUNT_TRANSFER,
+            from_account_id=operation.from_account_id, to_account_id=operation.to_account_id,
+            reference__iexact=operation.reference.strip()).exclude(pk=existing.pk if existing else None)
+        if duplicates.exists():
+            raise FinanceOperationError('This transfer reference is already recorded. Open the existing transfer instead.')
+        operation.reference = operation.reference.strip()
     if existing is not None:
         from crm.services.financial_permissions import can_access_finance_operation, can_manage_financial_transactions
 

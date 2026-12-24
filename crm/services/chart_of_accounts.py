@@ -2,8 +2,9 @@ from dataclasses import dataclass
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 
-from crm.models import ExpenseCategory, FinancialAccount
+from crm.models import ExpenseCategory, FinancialAccount, CashBankAccount
 
 
 class ChartOfAccountsError(ValueError):
@@ -337,3 +338,93 @@ def prepare_intercompany_advance_accounts(*, actor, dry_run=True):
     if dry_run:
         transaction.set_rollback(True)
     return {"accounts_created":created, "active_accounts_created":0, "opening_entries_created":0}
+
+
+# Separate instruments / native currencies. These are inactive configuration only.
+STEP9_INSTRUMENTS = (
+    ('1021', 'RBC_BANK', 'RBC Royal Bank of Canada', 'BANK', 'CA', 'CAD'),
+    ('1022', 'SCOTIABANK_BANK', 'Scotiabank', 'BANK', 'CA', 'CAD'),
+    ('1023', 'WISE_USD', 'Wise', 'BANK', 'CA', 'USD'),
+    ('1010', 'CASH_IN_HAND', 'Canada Cash', 'CASH', 'CA', 'CAD'),
+    ('1040', 'PAYMENT_ACCOUNTS', 'PayPal Clearing', 'PAYPAL', 'CA', 'CAD'),
+    ('1041', 'PAYPAL_USD', 'PayPal Clearing', 'PAYPAL', 'CA', 'USD'),
+    ('1030', 'BANGLADESH_BANK', 'Bangladesh Bank — name to confirm', 'BANK', 'BD', 'BDT'),
+    ('1011', 'FACTORY_CASH', 'Factory Cash', 'CASH', 'BD', 'BDT'),
+    ('1031', 'BKASH_BDT', 'bKash', 'MOBILE', 'BD', 'BDT'),
+    ('1032', 'NAGAD_BDT', 'Nagad', 'MOBILE', 'BD', 'BDT'),
+    ('1050', 'REMITTANCE_BDT', 'Remittance Clearing', 'OTHER', 'BD', 'BDT'),
+    ('1051', 'REMITTANCE_CAD', 'Remittance Clearing', 'OTHER', 'BD', 'CAD'),
+    ('1052', 'REMITTANCE_USD', 'Remittance Clearing', 'OTHER', 'BD', 'USD'),
+)
+STEP9_INSTRUMENT_KEYS = tuple(row[1] for row in STEP9_INSTRUMENTS)
+STEP9_CATEGORY_ADDITIONS = (
+    ('SHIPPING', 'Shipping', 'SHIPPING_DUTY_EXPENSE', False),
+    ('FABRIC', 'Raw materials — fabric', 'COGS_FABRIC', True),
+    ('TRIMS', 'Accessories and trims', 'COGS_TRIMS', True),
+    ('PRODUCTION_OTHER', 'Other production costs', 'COGS_OTHER_DIRECT', True),
+    ('SAMPLE_DEVELOPMENT', 'Sample development', 'COGS_OTHER_DIRECT', True),
+    ('OUTSOURCING', 'Outsourcing', 'COGS_OTHER_DIRECT', True),
+    ('PRINTING', 'Printing', 'COGS_PRINTING', True),
+    ('EMBROIDERY', 'Embroidery', 'COGS_EMBROIDERY', True),
+    ('PACKAGING', 'Packaging', 'COGS_PACKING', True),
+    ('FOOD_ALLOWANCES', 'Food and allowances', 'MISCELLANEOUS_EXPENSE', False),
+)
+
+
+@transaction.atomic
+def prepare_step9_financial_setup(*, actor, dry_run=True):
+    """Add only absent approved setup. Never reactivate/remap an existing record."""
+    from crm.services.financial_permissions import has_final_finance_approval_authority
+    from crm.services.financial_journal import _audit
+    if not actor or not actor.is_active or not has_final_finance_approval_authority(actor):
+        raise ChartOfAccountsError('Existing CEO setup authority required.')
+    prepare_prospective_canadian_banks(actor=actor, dry_run=False)
+    accounts = {r.system_key:r for r in FinancialAccount.objects.select_for_update().all()}
+    parent = accounts['ASSETS']
+    added_accounts = added_instruments = added_categories = 0
+    for code,key,name,kind,side,currency in STEP9_INSTRUMENTS:
+        account = accounts.get(key)
+        if account:
+            if (account.code, account.account_type, account.normal_balance) != (code, 'ASSET', 'DEBIT'):
+                raise ChartOfAccountsError(f'{key} mapping differs from the approved existing asset structure; review required.')
+        else:
+            if FinancialAccount.objects.filter(code=code).exists():
+                raise ChartOfAccountsError(f'Account number {code} is already used; no overwrite is permitted.')
+            account = FinancialAccount.objects.create(code=code, system_key=key, name=f'{name} ({side} {currency})',
+                account_type='ASSET', normal_balance='DEBIT', subtype='CASH' if kind == 'CASH' else 'BANK',
+                parent=parent, is_control_account=True, is_sensitive=True, is_active=False,
+                allow_manual_posting=False, created_by=actor, modified_by=actor,
+                description='January 1, 2027 setup. Opening balance and activation unverified; no historical reallocation.')
+            accounts[key] = account; added_accounts += 1
+            _audit(account, 'CREATED', actor, reason=account.description, after={'is_active':False}, source_reference='CEO-STEP9-SETUP')
+        instrument = CashBankAccount.objects.filter(gl_account=account).first()
+        if instrument:
+            if (instrument.kind, instrument.side, instrument.currency) != (kind, side, currency):
+                raise ChartOfAccountsError(f'{key} already has a different instrument. Do not create a duplicate.')
+            continue
+        if CashBankAccount.objects.filter(name__iexact=name, side=side, currency=currency).exists():
+            raise ChartOfAccountsError(f'{name} already exists under another mapping; confirm it first.')
+        if account.journal_lines.exists():
+            raise ChartOfAccountsError(f'{key} has existing ledger history without a verified instrument; manual reconciliation required.')
+        instrument = CashBankAccount.objects.create(name=name, kind=kind, side=side, currency=currency,
+            gl_account=account, institution_name='', masked_reference='', is_active=False,
+            created_by=actor, modified_by=actor, change_reason='Prepared only; verify actual institution, statement, opening and mapping before separate activation.')
+        _audit(instrument, 'CREATED', actor, reason=instrument.change_reason,
+            after={'key':key, 'currency':currency, 'is_active':False}, source_reference='CEO-STEP9-SETUP')
+        added_instruments += 1
+    for code,name,key,direct in STEP9_CATEGORY_ADDITIONS:
+        account = accounts[key]
+        existing = ExpenseCategory.objects.filter(Q(code=code) | Q(name__iexact=name)).first()
+        if existing:
+            if existing.default_account_id != account.pk or existing.is_production_cost != direct:
+                raise ChartOfAccountsError(f'Category {name} has a different existing mapping; review required.')
+            continue
+        category = ExpenseCategory.objects.create(code=code, name=name, default_account=account,
+            is_production_cost=direct, created_by=actor, modified_by=actor)
+        _audit(category, 'CREATED', actor, reason='Approved Step 9 category using existing ledger account.',
+            after={'account':key, 'direct_production':direct}, source_reference='CEO-STEP9-SETUP')
+        added_categories += 1
+    if dry_run: transaction.set_rollback(True)
+    return {'ledger_accounts_added':added_accounts, 'inactive_instruments_added':added_instruments,
+            'categories_added':added_categories, 'existing_records_remapped':0,
+            'accounts_activated':0, 'opening_journals':0, 'start_date':'2027-01-01'}

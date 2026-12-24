@@ -416,7 +416,12 @@ def classic_widget_context(user, widget, params):
         from types import SimpleNamespace
         from crm.views import _dashboard_period_from_request
         _, start, end, _, _, label, _ = _dashboard_period_from_request(SimpleNamespace(GET=params), today)
-        context.update(modern_financial_summary(user, today=today, start_date=start, end_date=end))
+        if params.get('details') == 'setup':
+            from crm.services.ceo_executive import financial_setup_summary
+            context.update(financial_setup_summary(user, start=start, end=end))
+            context['setup_only'] = True
+        else:
+            context.update(modern_financial_summary(user, today=today, start_date=start, end_date=end))
         context["period_label"] = label
     elif widget == "team":
         context["team_rows"] = modern_team_summary(today)

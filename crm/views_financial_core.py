@@ -14,6 +14,7 @@ from django.db.models import Count, Q
 from django.http import FileResponse, Http404, HttpResponseBadRequest, HttpResponseForbidden
 from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_http_methods, require_POST
@@ -1213,3 +1214,78 @@ def financial_quick_costing_timeline(request, pk):
         except FactoryTimelineError as exc:
             messages.error(request, str(exc))
     return redirect("quick_costing_detail", pk=pk)
+
+
+@require_http_methods(['GET', 'POST'])
+@require_financial_permission('adjustment_create')
+def opening_balance_setup_context_view(request):
+    """A mode of the existing Financial Center, intentionally not a new URL."""
+    from django.contrib.auth import get_user_model
+    from crm.forms_financial_core import OpeningBalanceSetupForm
+    from crm.services.financial_adjustments import (
+        opening_setup_queryset, opening_setup_initial, opening_setup_issues,
+        save_opening_setup, verify_opening_setup, decide_opening_setup,
+        opening_reconciliation, ACCOUNTING_START, OPENING_CLOSING_DATE,
+    )
+    from crm.services.financial_permissions import has_final_finance_approval_authority
+    from crm.services.platform_tools import display_rows_subquery, display_rows
+    from django import forms
+    scope = opening_setup_queryset(request.user)
+    draft_id = request.POST.get('draft_id') or request.GET.get('draft')
+    from django.db.models import OuterRef
+    document_rows = FinancialDocument.objects.filter(content_type__app_label='crm', content_type__model='financialadjustmentrequest', object_id=OuterRef('pk'))
+    selected = get_object_or_404(scope.select_related('debit_account', 'credit_account', 'created_by', 'approved_by').annotate(
+        _opening_documents=display_rows_subquery(document_rows)), pk=draft_id) if draft_id and str(draft_id).isdigit() else None
+    if draft_id and selected is None:
+        raise Http404('Opening draft not found.')
+    action = request.POST.get('action') if request.method == 'POST' else ''
+    form = OpeningBalanceSetupForm(request.POST if action == 'save' else None,
+        request.FILES if action == 'save' else None, user=request.user,
+        initial=opening_setup_initial(selected))
+    if request.method == 'POST':
+        try:
+            with transaction.atomic():
+                if action == 'save':
+                    if form.is_valid():
+                        record = save_opening_setup(actor=request.user, data=request.POST, existing=selected)
+                        doc = _attach_document(record, form.cleaned_data.get('supporting_document'), actor=request.user,
+                            document_type='HISTORICAL_EVIDENCE', description='Opening closing-balance evidence')
+                        if doc:
+                            record.evidence_documents.add(doc)
+                        messages.success(request, 'Opening draft saved. No balance was posted or account activated.')
+                        return redirect(reverse('finance_operations_center') + f'?setup=opening&draft={record.pk}')
+                elif action in ('verify', 'approve', 'reject') and selected:
+                    if action == 'verify':
+                        verify_opening_setup(selected, actor=request.user, notes=request.POST.get('decision_notes'))
+                    else:
+                        decide_opening_setup(selected, actor=request.user, approve=action == 'approve',
+                            notes=request.POST.get('decision_notes'), confirm_self_approval=request.POST.get('confirm_self_approval') == 'yes')
+                    messages.success(request, 'Setup review saved. Final activation and posting remain disabled.')
+                    return redirect(reverse('finance_operations_center') + f'?setup=opening&draft={selected.pk}')
+                else:
+                    raise FinancialAdjustmentError('Select a valid setup action and existing draft.')
+        except (FinancialAdjustmentError, ValidationError, ValueError) as exc:
+            form.add_error(None, str(exc))
+    # Existing display-subquery pattern batches dropdowns; no per-party lookups.
+    choices = {name: field for name,field in form.fields.items() if isinstance(field, forms.ModelChoiceField)}
+    loaded = get_user_model().objects.filter(pk=request.user.pk).annotate(**{
+        '_opening_'+name: display_rows_subquery(field.queryset) for name,field in choices.items()
+    }).first()
+    for name,field in choices.items():
+        rows = display_rows(getattr(loaded, '_opening_'+name), field.queryset.model)
+        field.choices = [('', field.empty_label)] + [(row.pk, field.label_from_instance(row)) for row in rows]
+    filtered = scope
+    side, currency = request.GET.get('side'), request.GET.get('currency')
+    if side in accessible_financial_sides(request.user): filtered = filtered.filter(side=side)
+    if currency in ('CAD', 'USD', 'BDT'): filtered = filtered.filter(currency=currency)
+    page = None if selected else Paginator(filtered.select_related('debit_account', 'credit_account').order_by('-modified_at'), 30).get_page(request.GET.get('page'))
+    documents = display_rows(selected._opening_documents, FinancialDocument) if selected else []
+    return render(request, 'crm/financial_core/_opening_setup.html', _common(request,
+        opening_form=form, opening_selected=selected, opening_page=page, opening_documents=documents,
+        opening_issues=opening_setup_issues(selected) if selected else [],
+        reconciliation_rows=opening_reconciliation(request.user),
+        accounting_start=ACCOUNTING_START, closing_date=OPENING_CLOSING_DATE,
+        can_verify_opening=ROLE_FINANCE in operations_role_names(request.user) and not has_final_finance_approval_authority(request.user),
+        can_approve_opening=has_final_finance_approval_authority(request.user),
+        opening_before_close=timezone.localdate() < ACCOUNTING_START,
+    ))

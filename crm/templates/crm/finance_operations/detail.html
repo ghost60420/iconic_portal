@@ -28,10 +28,11 @@
         <i data-lucide="arrow-left-right"></i>
       </div>
       {% if operation.details.tracking_version %}
-      <p>Accounting treatment: {{ operation.details.accounting_treatment }}. Cancelling this record does not reverse funds already sent.</p>
+      <p>{% if operation.details.setup_tracking_only %}<strong>Tracking only — all posting disabled.</strong> Proposed treatment, awaiting accountant confirmation:{% else %}Accounting treatment:{% endif %} {{ operation.details.accounting_treatment }}. Cancelling this record does not reverse funds already sent.</p>
       <p id="step2c-transfer-receipt-status"><strong>Receipt status: {{ operation.transfer_receipt_status }}</strong> — approval status remains {{ operation.finance_status_label }}.</p>
       <p>Expected: {{ operation.details.destination_currency }} {{ operation.details.expected_receiving_amount }}.
         {% if operation.details.receiving_confirmed %}Receipt confirmed by user {{ operation.details.receiving_confirmed_by }} at {{ operation.details.receiving_confirmed_at }}.{% else %}Receipt not confirmed. No transfer journal may be posted.{% endif %}</p>
+      {% if operation.details.setup_tracking_only %}<p>Difference from expected receipt: {{ operation.details.destination_currency }} {{ operation.details.receipt_difference|default_if_none:"Awaiting actual receipt" }}. Fees are tracked separately. No exchange gain/loss or money-in-transit journal is posted.</p>{% endif %}
       {% endif %}
       <div class="ops-transfer-detail-grid">
         <div><small>From</small><strong>{% if can_view_bank_accounts %}{{ operation.from_account|default:"-" }}{% else %}Restricted{% endif %}</strong></div>

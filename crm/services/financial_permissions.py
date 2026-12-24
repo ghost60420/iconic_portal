@@ -585,6 +585,20 @@ def validate_bank_tracking_date(account, transaction_date):
         raise ValueError("The prospective bank and its asset mapping must be verified and active.")
 
 
+def verified_payment_defaults(accounts, *, side, currency):
+    """Suggest only already active asset instruments; never activate configuration."""
+    if side != "CA" or not bank_tracking_enabled():
+        return {}
+    keys = {"bank_transfer": "RBC_BANK" if currency == "CAD" else "WISE_USD",
+            "e_transfer": "RBC_BANK" if currency == "CAD" else None,
+            "cash": "CASH_IN_HAND" if currency == "CAD" else None,
+            "paypal": {"CAD": "PAYMENT_ACCOUNTS", "USD": "PAYPAL_USD"}.get(currency)}
+    eligible = {a.gl_account.system_key: a.pk for a in accounts
+                if (a.side, a.currency) == (side, currency) and a.is_active
+                and a.gl_account.is_active and a.gl_account.account_type == "ASSET"}
+    return {method: eligible[key] for method, key in keys.items() if key and key in eligible}
+
+
 def prepare_bank_field(form, field_name, *, transaction_date, side, currency, accounts=None):
     """Reuse scoped choices once; preserve widget metadata and explicit selections."""
     if not bank_tracking_enabled():
@@ -598,16 +612,9 @@ def prepare_bank_field(form, field_name, *, transaction_date, side, currency, ac
         (ModelChoiceIteratorValue(account.pk, account), field.label_from_instance(account))
         for account in accounts
     ]
-    if form.is_bound or field_name in form.initial or (side, currency) != ("CA", "CAD"):
+    if form.is_bound or field_name in form.initial:
         return
     method = form.initial.get("payment_method", form.fields.get("payment_method").initial if form.fields.get("payment_method") else "")
-    if method in {"cash", "paypal", "mobile"}:
-        return
-    for account in accounts:
-        if (account.side, account.currency, account.kind) == ("CA", "CAD", "BANK") and (
-            account.is_active and account.gl_account.is_active
-            and account.gl_account.account_type == "ASSET"
-            and account.gl_account.system_key == "RBC_BANK"
-        ):
-            form.initial[field_name] = account.pk
-            break
+    default = verified_payment_defaults(accounts, side=side, currency=currency).get(method or "bank_transfer")
+    if default:
+        form.initial[field_name] = default

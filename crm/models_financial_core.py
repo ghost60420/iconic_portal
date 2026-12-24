@@ -1543,14 +1543,14 @@ class FinancialAdjustmentRequest(FinancialAuditFields):
     journal_date = models.DateField(db_index=True)
     side = models.CharField(max_length=2, choices=BUSINESS_SIDES, db_index=True)
     currency = models.CharField(max_length=3, choices=SUPPORTED_CURRENCIES, db_index=True)
-    native_amount = models.DecimalField(max_digits=18, decimal_places=2)
-    rate_to_cad = models.DecimalField(max_digits=20, decimal_places=10)
-    rate_to_bdt = models.DecimalField(max_digits=20, decimal_places=10)
+    native_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    rate_to_cad = models.DecimalField(max_digits=20, decimal_places=10, null=True, blank=True)
+    rate_to_bdt = models.DecimalField(max_digits=20, decimal_places=10, null=True, blank=True)
     debit_account = models.ForeignKey(
-        FinancialAccount, on_delete=models.PROTECT, related_name="debit_adjustment_requests"
+        FinancialAccount, on_delete=models.PROTECT, related_name="debit_adjustment_requests", null=True, blank=True
     )
     credit_account = models.ForeignKey(
-        FinancialAccount, on_delete=models.PROTECT, related_name="credit_adjustment_requests"
+        FinancialAccount, on_delete=models.PROTECT, related_name="credit_adjustment_requests", null=True, blank=True
     )
     reason = models.TextField()
     before_values = models.JSONField(default=dict)
@@ -1571,7 +1571,18 @@ class FinancialAdjustmentRequest(FinancialAuditFields):
             models.Index(fields=("side", "journal_date"), name="fin_adjust_side_date_idx"),
         ]
         constraints = [
-            models.CheckConstraint(condition=models.Q(native_amount__gt=0), name="financial_adjustment_positive"),
+            # Incomplete / confirmed-zero setup drafts are never financial postings.
+            # All ordinary adjustments retain positive, complete ledger inputs.
+            models.CheckConstraint(condition=(
+                models.Q(native_amount__gt=0, native_amount__isnull=False,
+                         rate_to_cad__gt=0, rate_to_cad__isnull=False,
+                         rate_to_bdt__gt=0, rate_to_bdt__isnull=False,
+                         debit_account__isnull=False, credit_account__isnull=False)
+                | (models.Q(after_values__has_keys=("opening_setup", "manual_balance_proposal"), after_values__opening_setup=True,
+                            after_values__manual_balance_proposal=True, adjustment_type="OPENING",
+                            journal__isnull=True, state__in=("DRAFT", "SUBMITTED", "APPROVED", "REJECTED"))
+                   & (models.Q(native_amount__isnull=True) | models.Q(native_amount__gte=0)))
+            ), name="financial_adjustment_positive"),
             models.CheckConstraint(
                 condition=~models.Q(debit_account=models.F("credit_account")),
                 name="financial_adjustment_distinct_accounts",
