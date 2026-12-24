@@ -262,6 +262,18 @@ class Step9SetupTests(TestCase):
                     counts.append(len(queries))
                     print('STEP9_TRANSFER_DETAIL', size, route, mode, len(queries), milliseconds)
         self.assertEqual(counts[:4], counts[4:])
+        for user, expected in ((self.finance, 200),
+            (self.user('detail-sales', 'Sales', ca=False, bd=False), 404),
+            (self.user('detail-production', 'Production Manager', ca=False, bd=False), 403),
+            (self.user('detail-restricted', 'Assigned Production Only', ca=False, bd=False), 403)):
+            self.client.force_login(user); cache.clear(); ContentType.objects.clear_cache()
+            for mode in ('cold', 'warm'):
+                with CaptureQueriesContext(connection) as queries:
+                    page = self.client.get(response.url)
+                self.assertEqual(page.status_code, expected)
+                self.assertLessEqual(len(queries), 8)
+                print('STEP9_TRANSFER_ROLE', user.username, mode, len(queries), expected)
+        self.client.force_login(self.ceo)
         received = {**dict(self.transfer_form('RECEIVED').data), 'reference': draft.reference,
                     'action': 'draft', 'draft_id': draft.pk}
         self.assertEqual(self.client.post(url, received).status_code, 302)
