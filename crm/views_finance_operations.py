@@ -8,7 +8,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, IntegerField, Q, Subquery, Value
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -272,6 +272,9 @@ def _common(request, **context):
     if can_view_approvals:
         pending_approval_count = context.get("pending_count")
         if pending_approval_count is None:
+            record = context.get("operation") or context.get("editing_draft")
+            pending_approval_count = getattr(record, "_finance_pending_count", None)
+        if pending_approval_count is None:
             pending_approval_count = scope_finance_operations_for_approval(
                 FinanceOperation.objects.filter(state=FinanceOperation.STATE_PENDING),
                 request.user,
@@ -307,6 +310,10 @@ def _operation_queryset(request):
         "submitted_by",
         "approved_by",
         "posted_by",
+        "created_by__employee_profile",
+        "submitted_by__employee_profile",
+        "approved_by__employee_profile",
+        "posted_by__employee_profile",
         "primary_journal",
     ).annotate(document_count=Count("documents"))
     return scope_finance_operations_for_user(queryset, request.user)
@@ -322,7 +329,16 @@ def _operations_for_side(queryset, side):
 
 
 def _get_operation(request, pk):
-    return get_object_or_404(_operation_queryset(request), pk=pk)
+    queryset = _operation_queryset(request)
+    if can_view_finance_approval_center(request.user):
+        pending = scope_finance_operations_for_approval(
+            FinanceOperation.objects.filter(state=FinanceOperation.STATE_PENDING), request.user
+        ).order_by().values(bucket=Value(1)).annotate(total=Count("pk")).values("total")
+        from django.db.models.functions import Coalesce
+        queryset = queryset.annotate(_finance_pending_count=Coalesce(
+            Subquery(pending, output_field=IntegerField()), Value(0)
+        ))
+    return get_object_or_404(queryset, pk=pk)
 
 
 def _attach_document(operation, uploaded_file, *, actor, description):
@@ -778,7 +794,7 @@ def finance_operation_detail(request, pk):
     content_type = ContentType.objects.get_for_model(operation, for_concrete_model=False)
     audit_events = FinancialAuditEvent.objects.filter(
         content_type=content_type, object_id=operation.pk
-    ).select_related("actor").order_by("-created_at")
+    ).select_related("actor__employee_profile").order_by("-created_at")
     for event in audit_events:
         event.display_action = AUDIT_ACTION_LABELS.get(event.action, event.action.replace("_", " ").title())
     can_edit_draft = bool(

@@ -230,6 +230,52 @@ class Step9SetupTests(TestCase):
             self.assertEqual(self.client.get(reverse('main_dashboard'),{'widget':'finance','details':'setup'}).status_code,403)
 
 
+    def test_transfer_draft_round_trip_and_bounded_detail_with_audit_growth(self):
+        from crm.models import FinanceOperation, FinancialAuditEvent
+        self.client.force_login(self.ceo)
+        url = reverse('finance_operation_create', args=['money-transfer'])
+        response = self.client.post(url, {**dict(self.transfer_form().data), 'action': 'draft'})
+        self.assertEqual(response.status_code, 302)
+        draft = FinanceOperation.objects.latest('pk')
+        content_type = ContentType.objects.get_for_model(draft)
+        counts = []
+        for size in (1, 40):
+            if size == 40:
+                from django.contrib.auth import get_user_model
+                for index in range(39):
+                    # Some actors intentionally have no employee profile.
+                    actor = get_user_model().objects.create_user(username=f'audit-actor-{index}')
+                    if index % 2:
+                        from crm.models import EmployeeProfile
+                        EmployeeProfile.objects.update_or_create(user=actor, defaults={'display_name': f'Audit colleague {index}'})
+                    FinancialAuditEvent.objects.create(content_type=content_type, object_id=draft.pk,
+                        actor=actor, action='DRAFT_SAVED', reason='Synthetic audit growth only')
+            for route, params in ((response.url, {}), (url, {'draft': draft.pk})):
+                cache.clear(); ContentType.objects.clear_cache()
+                for mode in ('cold', 'warm'):
+                    with CaptureQueriesContext(connection) as queries:
+                        started = time.perf_counter()
+                        page = self.client.get(route, params)
+                        milliseconds = round((time.perf_counter() - started) * 1000, 2)
+                    self.assertEqual(page.status_code, 200)
+                    self.assertLessEqual(len(queries), 8)
+                    counts.append(len(queries))
+                    print('STEP9_TRANSFER_DETAIL', size, route, mode, len(queries), milliseconds)
+        self.assertEqual(counts[:4], counts[4:])
+        received = {**dict(self.transfer_form('RECEIVED').data), 'reference': draft.reference,
+                    'action': 'draft', 'draft_id': draft.pk}
+        self.assertEqual(self.client.post(url, received).status_code, 302)
+        draft.refresh_from_db()
+        self.assertEqual(draft.details['transfer_status'], 'RECEIVED')
+        self.assertTrue(draft.details['receiving_confirmed'])
+        self.assertEqual(draft.details['receiving_confirmed_by'], self.ceo.pk)
+        self.assertContains(self.client.get(response.url), 'all posting disabled')
+        duplicate = self.client.post(url, {**received, 'draft_id': ''})
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(FinanceOperation.objects.count(), 1)
+        self.assertEqual(JournalEntry.objects.count(), 0)
+
+
 from crm.tests import test_step8_financial_completion as funding_fixture
 @override_settings(FINANCIAL_CORE_WRITES_ENABLED=True, FINANCIAL_CORE_REPORTING_ACTIVE=True)
 class Step9ExecutiveFundingTests(TestCase):
