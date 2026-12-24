@@ -8,7 +8,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.contenttypes.models import ContentType
 from django.core import signing
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import FileResponse, Http404, HttpResponseBadRequest, HttpResponseForbidden
@@ -1225,12 +1225,30 @@ def opening_balance_setup_context_view(request):
     from crm.services.financial_adjustments import (
         opening_setup_queryset, opening_setup_initial, opening_setup_issues,
         save_opening_setup, verify_opening_setup, decide_opening_setup,
-        opening_reconciliation, ACCOUNTING_START, OPENING_CLOSING_DATE,
+        ACCOUNTING_START, OPENING_CLOSING_DATE,
+        opening_checklist, set_opening_applicability, submit_opening_setup,
+        opening_full_reconciliation, opening_history_preview, opening_funding_preview,
     )
     from crm.services.financial_permissions import has_final_finance_approval_authority
     from crm.services.platform_tools import display_rows_subquery, display_rows
     from django import forms
     scope = opening_setup_queryset(request.user)
+    panel = request.GET.get('opening_panel')
+    if panel:
+        if request.method != 'GET':
+            raise PermissionDenied('Preparation detail sections are read only.')
+        if panel == 'reconciliation':
+            context = opening_full_reconciliation(request.user)
+        elif panel == 'history':
+            try:
+                context = opening_history_preview(request.user, request.GET.get('kind','receivables'), request.GET.get('page',1))
+            except FinancialAdjustmentError as exc:
+                raise PermissionDenied(str(exc))
+        elif panel == 'funding':
+            context = opening_funding_preview(request.user, request.GET.get('page',1))
+        else:
+            raise PermissionDenied('Unknown opening preparation section.')
+        return render(request, 'crm/financial_core/_opening_preparation_panel.html', dict(context, panel=panel))
     draft_id = request.POST.get('draft_id') or request.GET.get('draft')
     from django.db.models import OuterRef
     document_rows = FinancialDocument.objects.filter(content_type__app_label='crm', content_type__model='financialadjustmentrequest', object_id=OuterRef('pk'))
@@ -1239,9 +1257,13 @@ def opening_balance_setup_context_view(request):
     if draft_id and selected is None:
         raise Http404('Opening draft not found.')
     action = request.POST.get('action') if request.method == 'POST' else ''
+    initial = opening_setup_initial(selected) if selected else {key: request.GET[key] for key in ('side','currency','bank_account','customer','invoice','supplier','supplier_bill','source_reference') if key in request.GET}
+    if not selected and request.GET.get('kind'):
+        initial['balance_kind'] = request.GET['kind']
+    action_error = ''
     form = OpeningBalanceSetupForm(request.POST if action == 'save' else None,
         request.FILES if action == 'save' else None, user=request.user,
-        initial=opening_setup_initial(selected))
+        initial=initial)
     if request.method == 'POST':
         try:
             with transaction.atomic():
@@ -1254,6 +1276,16 @@ def opening_balance_setup_context_view(request):
                             record.evidence_documents.add(doc)
                         messages.success(request, 'Opening draft saved. No balance was posted or account activated.')
                         return redirect(reverse('finance_operations_center') + f'?setup=opening&draft={record.pk}')
+                elif action == 'applicability':
+                    set_opening_applicability(actor=request.user, side=request.POST.get('item_side'),
+                        item=request.POST.get('item_key'), not_applicable=request.POST.get('not_applicable') == 'yes',
+                        reason=request.POST.get('applicability_reason'), version=request.POST.get('item_version'))
+                    messages.success(request, 'Checklist applicability saved with audit history. No balance was created or activated.')
+                    return redirect(reverse('finance_operations_center') + '?setup=opening#step10a-checklist')
+                elif action == 'submit_review' and selected:
+                    submit_opening_setup(selected, actor=request.user, notes=request.POST.get('decision_notes'))
+                    messages.success(request, 'Submitted for accountant review. Final verification and activation remain separate.')
+                    return redirect(reverse('finance_operations_center') + f'?setup=opening&draft={selected.pk}')
                 elif action in ('verify', 'approve', 'reject') and selected:
                     if action == 'verify':
                         verify_opening_setup(selected, actor=request.user, notes=request.POST.get('decision_notes'))
@@ -1265,14 +1297,19 @@ def opening_balance_setup_context_view(request):
                 else:
                     raise FinancialAdjustmentError('Select a valid setup action and existing draft.')
         except (FinancialAdjustmentError, ValidationError, ValueError) as exc:
-            form.add_error(None, str(exc))
+            if form.is_bound:
+                form.add_error(None, str(exc))
+            else:
+                action_error = str(exc)
     # Existing display-subquery pattern batches dropdowns; no per-party lookups.
     choices = {name: field for name,field in form.fields.items() if isinstance(field, forms.ModelChoiceField)}
     loaded = get_user_model().objects.filter(pk=request.user.pk).annotate(**{
         '_opening_'+name: display_rows_subquery(field.queryset) for name,field in choices.items()
     }).first()
+    bank_rows = []
     for name,field in choices.items():
         rows = display_rows(getattr(loaded, '_opening_'+name), field.queryset.model)
+        if name == 'bank_account': bank_rows = rows
         field.choices = [('', field.empty_label)] + [(row.pk, field.label_from_instance(row)) for row in rows]
     filtered = scope
     side, currency = request.GET.get('side'), request.GET.get('currency')
@@ -1281,9 +1318,9 @@ def opening_balance_setup_context_view(request):
     page = None if selected else Paginator(filtered.select_related('debit_account', 'credit_account').order_by('-modified_at'), 30).get_page(request.GET.get('page'))
     documents = display_rows(selected._opening_documents, FinancialDocument) if selected else []
     return render(request, 'crm/financial_core/_opening_setup.html', _common(request,
-        opening_form=form, opening_selected=selected, opening_page=page, opening_documents=documents,
+        opening_form=form, opening_selected=selected, opening_page=page, opening_documents=documents, opening_action_error=action_error,
         opening_issues=opening_setup_issues(selected) if selected else [],
-        reconciliation_rows=opening_reconciliation(request.user),
+        preparation_checklist=opening_checklist(request.user, bank_rows),
         accounting_start=ACCOUNTING_START, closing_date=OPENING_CLOSING_DATE,
         can_verify_opening=ROLE_FINANCE in operations_role_names(request.user) and not has_final_finance_approval_authority(request.user),
         can_approve_opening=has_final_finance_approval_authority(request.user),

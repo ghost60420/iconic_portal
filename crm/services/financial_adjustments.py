@@ -510,3 +510,278 @@ def opening_reconciliation(actor):
                 'difference': delta, 'matched': complete and delta == 0,
                 'status': 'Schedule matches proposed control' if complete and delta == 0 else 'Reconciliation incomplete' if not complete else 'Mismatch — accountant review required'})
     return rows
+
+
+# Step 10A extends the existing setup; all final posting stays disabled.
+OPENING_CHECKLIST_KINDS = (
+    ('RECEIVABLE', 'Outstanding customer invoices', ('RECEIVABLE', 'AR_CONTROL')),
+    ('PAYABLE', 'Outstanding supplier bills', ('PAYABLE', 'AP_CONTROL')),
+    ('SALARY', 'Outstanding employee salaries', ('SALARY',)),
+    ('CUSTOMER_DEPOSIT', 'Customer deposits', ('CUSTOMER_DEPOSIT',)),
+    ('SUPPLIER_ADVANCE', 'Supplier advances', ('SUPPLIER_ADVANCE',)),
+    ('INVENTORY', 'Inventory', ('INVENTORY',)),
+    ('FIXED_ASSET', 'Machinery and equipment', ('FIXED_ASSET',)),
+    ('OWNER_LOAN', 'Owner loans', ('OWNER_LOAN',)),
+    ('OWNER_INVESTMENT', 'Owner investments', ('OWNER_INVESTMENT',)),
+    ('OTHER_ASSET', 'Other assets', ('OTHER_ASSET',)),
+    ('LIABILITY', 'Other liabilities', ('LIABILITY',)),
+    ('EQUITY', 'Opening equity', ('EQUITY',)),
+)
+OPENING_STAGES = ('Not Started', 'Draft Saved', 'Ready for Review', 'Accountant Verified', 'CEO Approved', 'Activated')
+
+
+def opening_checklist_definitions(actor, banks):
+    from crm.services.chart_of_accounts import STEP9_INSTRUMENTS
+    from crm.services.financial_permissions import accessible_financial_sides
+    sides = accessible_financial_sides(actor)
+    by_key = {bank.gl_account.system_key: bank for bank in banks}
+    rows = []
+    for code, key, title, kind, side, currency in STEP9_INSTRUMENTS:
+        if side not in sides:
+            continue
+        bank = by_key.get(key)
+        rows.append(dict(key='BANK_' + key, side=side, title=f'{title} ({currency})',
+            kind='BANK_CASH', kinds=('BANK_CASH',), bank_id=bank.pk if bank else None,
+            currency=currency, mapping_missing=bank is None))
+    for side in sorted(sides):
+        for key, title, kinds in OPENING_CHECKLIST_KINDS:
+            rows.append(dict(key=key, side=side, title=title, kind=key, kinds=kinds,
+                bank_id=None, currency='CAD' if side == 'CA' else 'BDT', mapping_missing=False))
+    return rows
+
+
+def opening_checklist(actor, banks):
+    from django.db.models import Case, When, Value, IntegerField, Min, Count, Window, F
+    from django.db.models.functions import RowNumber
+    from crm.services.financial_permissions import accessible_financial_sides
+    from urllib.parse import urlencode
+    rows = opening_checklist_definitions(actor, banks)
+    stage = Case(
+        When(journal__state='POSTED', then=Value(5)),
+        When(state='APPROVED', after_values__accountant_status='VERIFIED', then=Value(4)),
+        When(state='SUBMITTED', after_values__accountant_status='VERIFIED', then=Value(3)),
+        When(state='DRAFT', after_values__preparation_status='READY_FOR_REVIEW', then=Value(2)),
+        default=Value(1), output_field=IntegerField())
+    groups = list(opening_setup_queryset(actor).exclude(state='REJECTED').values(
+        'side', 'currency', 'after_values__balance_kind', 'after_values__form_values__bank_account'
+    ).annotate(stage=Min(stage), records=Count('pk'), first_id=Min('pk')).order_by())
+    decisions = FinancialAuditEvent.objects.filter(action='OPENING_APPLICABILITY',
+        after_value__side__in=accessible_financial_sides(actor), after_value__closing_date=OPENING_CLOSING_DATE.isoformat()
+    ).annotate(latest=Window(RowNumber(), partition_by=F('source_reference'), order_by=F('id').desc())).filter(latest=1)
+    decisions = {(event.after_value['side'], event.after_value['item']): event for event in decisions}
+    for row in rows:
+        matches = [g for g in groups if g['side'] == row['side'] and g['after_values__balance_kind'] in row['kinds']
+            and (row['kind'] != 'BANK_CASH' or str(g['after_values__form_values__bank_account']) == str(row['bank_id']))]
+        decision = decisions.get((row['side'], row['key']))
+        row.update(stage=min((g['stage'] for g in matches), default=0), records=sum(g['records'] for g in matches),
+            version=decision.pk if decision else 0, reason=decision.reason if decision else '',
+            not_applicable=bool(decision and decision.after_value.get('not_applicable') and not matches))
+        row['status'] = 'Not applicable' if row['not_applicable'] else OPENING_STAGES[row['stage']]
+        row['currencies'] = ', '.join(sorted({g['currency'] for g in matches}))
+        params = dict(setup='opening', kind=row['kind'], side=row['side'], currency=row['currency'])
+        if row['bank_id']:
+            params['bank_account'] = row['bank_id']
+        row['entry_url'] = '?' + urlencode(params)
+        row['draft_url'] = '?setup=opening&draft=' + str(min(g['first_id'] for g in matches)) if matches else ''
+    required = [r for r in rows if not r['not_applicable']]
+    ready = sum(r['stage'] >= 2 for r in required)
+    return dict(rows=rows, groups=[dict(title={'CA':'Canada','BD':'Bangladesh'}[side], rows=[r for r in rows if r['side']==side]) for side in ('CA','BD') if any(r['side']==side for r in rows)], total=len(required), prepared=ready,
+        verified=sum(r['stage'] >= 3 for r in required), approved=sum(r['stage'] >= 4 for r in required),
+        not_applicable=len(rows)-len(required), progress=round(100*ready/len(required)) if required else 0)
+
+
+@transaction.atomic
+def set_opening_applicability(*, actor, side, item, not_applicable, reason, version):
+    from crm.services.financial_journal import _audit as audit
+    if not getattr(settings, 'FINANCIAL_CORE_WRITES_ENABLED', False):
+        raise FinancialAdjustmentError('Financial writes are disabled.')
+    scope = opening_setup_queryset(actor)
+    reason = _require_text(reason, 'Applicability reason')
+    # Existing chart row is a shared serialization anchor; no ledger row is changed.
+    FinancialAccount.objects.select_for_update().get(system_key='ACCOUNTS_RECEIVABLE')
+    banks = list(CashBankAccount.objects.select_related('gl_account').filter(gl_account__account_type='ASSET'))
+    definition = next((r for r in opening_checklist_definitions(actor, banks) if r['key'] == item and r['side'] == side), None)
+    if not definition:
+        raise FinancialAdjustmentError('This checklist item or country is not permitted.')
+    source = f'OPEN10A:{OPENING_CLOSING_DATE}:{side}:{item}'
+    previous = FinancialAuditEvent.objects.filter(action='OPENING_APPLICABILITY', source_reference=source).order_by('-pk').first()
+    if previous and previous.after_value.get('not_applicable') == not_applicable and previous.reason == reason:
+        return previous  # Idempotent double submission.
+    if int(version or 0) != (previous.pk if previous else 0):
+        raise FinancialAdjustmentError('This checklist changed. Reload before recording a new decision.')
+    active = scope.filter(side=side, after_values__balance_kind__in=definition['kinds']).exclude(state='REJECTED')
+    if definition['kind'] == 'BANK_CASH':
+        active = active.filter(after_values__form_values__bank_account=str(definition['bank_id']))
+    if not_applicable and active.exists():
+        raise FinancialAdjustmentError('Review the existing opening records first; an item with saved balances cannot be marked not applicable.')
+    return audit(actor, 'OPENING_APPLICABILITY', actor, reason=reason,
+        before=previous.after_value if previous else {},
+        after={'side': side, 'item': item, 'closing_date': OPENING_CLOSING_DATE.isoformat(),
+               'not_applicable': not_applicable, 'activation': 'DISABLED'}, source_reference=source)
+
+
+@transaction.atomic
+def submit_opening_setup(record, *, actor, notes):
+    from crm.services.financial_permissions import can_manage_financial_transactions
+    locked = opening_setup_queryset(actor).select_for_update().get(pk=record.pk)
+    if not getattr(settings, 'FINANCIAL_CORE_WRITES_ENABLED', False):
+        raise FinancialAdjustmentError('Financial writes are disabled.')
+    if locked.state != 'DRAFT' or (locked.created_by_id != actor.pk and not can_manage_financial_transactions(actor)):
+        raise FinancialAdjustmentError('Only an authorized preparer can submit an unposted draft.')
+    notes = _require_text(notes, 'Submission notes')
+    issues = opening_setup_issues(locked)
+    if issues:
+        raise FinancialAdjustmentError(' '.join(issues))
+    if locked.after_values.get('preparation_status') == 'READY_FOR_REVIEW':
+        return locked
+    locked.after_values = dict(locked.after_values, preparation_status='READY_FOR_REVIEW',
+        review_requested_by=actor.pk, review_requested_at=timezone.now().isoformat(), review_request_notes=notes)
+    locked.modified_by = actor
+    locked.save(update_fields=('after_values', 'modified_by', 'modified_at'))
+    _audit(locked, 'OPENING_REVIEW_REQUESTED', actor, reason=notes, after={'activation': 'DISABLED'})
+    return locked
+
+
+def opening_full_reconciliation(actor):
+    """Closing targets only. Never count per-draft offsets or AR/AP controls twice."""
+    from django.db.models import Sum, F
+    from crm.services.financial_reporting import ReportFilters, _line_scope
+    from crm.services.financial_permissions import accessible_financial_sides
+    zero = Decimal('0')
+    # Reuse the journal money rounding per source, before summing. SQLite float
+    # multiplication/rounding is not an accounting conversion rule.
+    grouped = {}
+    fields = ('side','currency','native_amount','rate_to_cad','rate_to_bdt',
+        'after_values__balance_kind','after_values__balance_account_id','after_values__balance_direction')
+    for source in opening_setup_queryset(actor).exclude(state='REJECTED').values(*fields).iterator(chunk_size=1000):
+        key = (source['side'],source['currency'],source['after_values__balance_kind'],source['after_values__balance_account_id'])
+        row = grouped.setdefault(key,dict(side=key[0],currency=key[1],after_values__balance_kind=key[2],
+            after_values__balance_account_id=key[3],records=0,missing=0,missing_rates=0,
+            debit=zero,credit=zero,cad_debit=zero,cad_credit=zero,bdt_debit=zero,bdt_credit=zero))
+        row['records'] += 1
+        direction = source['after_values__balance_direction']
+        if source['native_amount'] is None or not key[3] or direction not in ('DEBIT','CREDIT'):
+            row['missing'] += 1
+            continue
+        amount = money(source['native_amount']); column = direction.lower()
+        row[column] += amount
+        if amount and (source['rate_to_cad'] is None or source['rate_to_bdt'] is None):
+            row['missing_rates'] += 1
+        for base in ('cad','bdt'):
+            rate = source['rate_to_'+base]
+            if rate is not None or amount == 0:
+                row[base+'_'+column] += money(amount * rate) if rate is not None else zero
+    rows = list(grouped.values())
+    ledger = list(_line_scope(ReportFilters(as_of_date=OPENING_CLOSING_DATE)).filter(
+        journal__side__in=accessible_financial_sides(actor), account__account_type__in=('ASSET','LIABILITY','EQUITY')
+    ).values('journal__side','journal__currency','account_id','account__code','account__name').annotate(total=Sum(F('native_debit')-F('native_credit'))).order_by())
+    recorded = {(r['journal__side'],r['journal__currency'],r['account_id']):r for r in ledger}
+    names = {key:title for key,title,_ in OPENING_CHECKLIST_KINDS}
+    names.update(BANK_CASH='Bank / cash / clearing', AR_CONTROL='AR comparison control', AP_CONTROL='AP comparison control')
+    totals = {}; detail = []
+    for row in rows:
+        kind = row['after_values__balance_kind']; row['kind'] = names.get(kind,kind)
+        row['debit'] = money(row['debit'] or zero); row['credit'] = money(row['credit'] or zero)
+        key=(row['side'],row['currency']); group=totals.setdefault(key,dict(side=key[0],currency=key[1],debit=zero,credit=zero,cad_debit=zero,cad_credit=zero,bdt_debit=zero,bdt_credit=zero,missing=0,missing_rates=0))
+        existing = recorded.get((*key,row['after_values__balance_account_id']))
+        row['recorded'] = existing['total'] if existing else None
+        row['account_label'] = f"{existing['account__code']} {existing['account__name']}" if existing else 'No posted closing activity; mapping/source still needs review'
+        row['target'] = None if row['missing'] else row['debit']-row['credit']
+        row['difference'] = row['target']-row['recorded'] if row['target'] is not None and row['recorded'] is not None else None
+        row['comparison_only'] = kind in ('AR_CONTROL','AP_CONTROL')
+        if not row['comparison_only']:
+            for field in ('debit','credit','cad_debit','cad_credit','bdt_debit','bdt_credit'):
+                group[field] += row[field] or zero
+            group['missing'] += row['missing']; group['missing_rates'] += row['missing_rates']
+        detail.append(row)
+    controls=[]
+    for key,group in totals.items():
+        group['difference']=money(group['debit']-group['credit']) if not group['missing'] else None
+        group['cad_difference']=money(group['cad_debit']-group['cad_credit']) if not group['missing'] and not group['missing_rates'] else None
+        group['bdt_difference']=money(group['bdt_debit']-group['bdt_credit']) if not group['missing'] and not group['missing_rates'] else None
+        for a,b,title in (('RECEIVABLE','AR_CONTROL','Customer receivables'),('PAYABLE','AP_CONTROL','Supplier payables')):
+            items=[r for r in rows if (r['side'],r['currency'])==key and r['after_values__balance_kind']==a]
+            compares=[r for r in rows if (r['side'],r['currency'])==key and r['after_values__balance_kind']==b]
+            known=bool(items and compares and all(r['target'] is not None for r in items+compares))
+            difference=sum((r['target'] for r in items),zero)-sum((r['target'] for r in compares),zero) if known else None
+            if items or compares:controls.append(dict(side=key[0],currency=key[1],title=title,difference=difference,matched=known and difference==0))
+    converted = []
+    for side in sorted({group['side'] for group in totals.values()}):
+        groups = [group for group in totals.values() if group['side']==side]
+        incomplete = any(group['missing'] or group['missing_rates'] for group in groups)
+        for base in ('cad','bdt'):
+            debit=sum((group[base+'_debit'] for group in groups),zero)
+            credit=sum((group[base+'_credit'] for group in groups),zero)
+            converted.append(dict(side=side,currency=base.upper(),debit=None if incomplete else debit,
+                credit=None if incomplete else credit,difference=None if incomplete else money(debit-credit)))
+    overlaps = []
+    accounts = {}
+    for row in detail:
+        if not row['comparison_only'] and row['after_values__balance_account_id']:
+            key=(row['side'],row['currency'],row['after_values__balance_account_id'])
+            accounts.setdefault(key,set()).add(row['kind'])
+    for key,kinds in accounts.items():
+        if len(kinds)>1:
+            overlaps.append(f"{key[0]} {key[1]}: {', '.join(sorted(kinds))} share one ledger account. Reconcile overlapping schedules before approval.")
+    return {'balance_rows':detail,'closing_totals':list(totals.values()),'control_rows':controls,'converted_totals':converted,'overlap_warnings':overlaps,
+        'preview_warning':'Closing targets are not additional transactions. Existing balances and source allocations must be reconciled; differences do not authorize a correcting journal.'}
+
+
+def opening_history_preview(actor, kind, page=1):
+    from django.core.paginator import Paginator
+    from django.db.models import F, Sum
+    from django.urls import reverse
+    from urllib.parse import urlencode
+    from crm.models import Invoice, SupplierBill
+    from crm.services.financial_permissions import scope_invoices_for_user, accessible_financial_sides, can_view_payroll_detail
+    from crm.services.financial_reporting import _line_scope, ReportFilters
+    sides = accessible_financial_sides(actor)
+    if kind == 'receivables':
+        qs = scope_invoices_for_user(Invoice.objects.filter(is_archived=False, issue_date__lte=OPENING_CLOSING_DATE)
+            .exclude(status='cancelled'),actor).annotate(recorded_outstanding=F('total_amount')-F('paid_amount'))
+        qs = qs.filter(recorded_outstanding__gt=0).select_related('customer').order_by('due_date','pk')
+        result=Paginator(qs,25).get_page(page)
+        for row in result:
+            row.review_title=row.invoice_number;row.review_party=str(row.customer)
+            row.review_amount=row.recorded_outstanding;row.review_currency=row.currency
+            side = (row.invoice_region or '').strip().upper()
+            row.entry_url = ('?'+urlencode(dict(setup='opening',kind='RECEIVABLE',side=side,
+                currency=row.currency,customer=row.customer_id,invoice=row.pk,source_reference=row.invoice_number))) if side in sides else ''
+            row.review_title += ' / ' + (side if side in sides else 'Country unconfirmed; review source first')
+            row.source_url=reverse('invoice_view',args=[row.pk])
+    elif kind == 'payables':
+        result=Paginator(SupplierBill.objects.filter(side__in=sides,bill_date__lte=OPENING_CLOSING_DATE,remaining_amount__gt=0)
+            .exclude(approval_status__in=('REJECTED','REVERSED')).select_related('supplier').order_by('due_date','pk'),25).get_page(page)
+        for row in result:
+            row.review_title=row.bill_number;row.review_party=str(row.supplier)
+            row.review_amount=row.remaining_amount;row.review_currency=row.currency
+            row.entry_url='?'+urlencode(dict(setup='opening',kind='PAYABLE',side=row.side,currency=row.currency,
+                supplier=row.supplier_id,supplier_bill=row.pk,source_reference=row.bill_number))
+            row.source_url=reverse('financial_supplier_center')
+    elif kind in ('deposits','payroll'):
+        if kind=='payroll' and not can_view_payroll_detail(actor):
+            raise FinancialAdjustmentError('Existing payroll detail permission is required.')
+        key='PAYROLL_PAYABLE' if kind=='payroll' else 'CUSTOMER_DEPOSITS'
+        qs=_line_scope(ReportFilters(as_of_date=OPENING_CLOSING_DATE)).filter(journal__side__in=sides,account__system_key=key)
+        qs=qs.values('journal__side','journal__currency','customer_id','customer__account_brand').annotate(amount=Sum(F('native_credit')-F('native_debit'))).order_by('journal__side','journal__currency','customer_id')
+        result=Paginator(qs,25).get_page(page)
+    else:
+        raise FinancialAdjustmentError('Choose a permitted historical source section.')
+    return {'history_kind':kind,'history_page':result}
+
+
+def opening_funding_preview(actor, page=1):
+    from django.core.paginator import Paginator
+    from django.db.models import Sum, F
+    from crm.services.financial_permissions import scope_finance_operations_for_user, accessible_financial_sides
+    from crm.services.financial_reporting import bangladesh_center_funding, bangladesh_center_lines, _line_scope, ReportFilters
+    from datetime import date
+    filters=ReportFilters(start_date=date(1900,1,1),end_date=OPENING_CLOSING_DATE,side='BD')
+    qs=scope_finance_operations_for_user(bangladesh_center_funding(filters.start_date,filters.end_date),actor)
+    transfers=Paginator(qs.select_related('from_account','to_account').order_by('-transaction_date','-pk'),25).get_page(page)
+    # Reuse the verified principal/fee distinction. Never rewrite the historical journal.
+    excluded=_line_scope(filters).exclude(pk__in=bangladesh_center_lines(filters).values('pk')).filter(account__account_type='COGS')
+    excluded=excluded.filter(journal__side__in=accessible_financial_sides(actor))
+    exceptions=list(excluded.values('journal_id','journal__reference','journal__currency','account__code','account__name')
+        .annotate(amount=Sum(F('native_debit')-F('native_credit'))).order_by('journal_id')[:100])
+    return {'funding_page':transfers,'funding_exceptions':exceptions}
