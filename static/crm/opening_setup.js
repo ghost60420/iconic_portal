@@ -21,6 +21,12 @@
     // Preserve the clicked submitter's value; disabling it before navigation could drop the action.
     form.querySelectorAll('button[type="submit"],button[name="action"]').forEach(button=>button.setAttribute('aria-disabled','true'));
   });
+  function reveal(element){
+    // The shared sticky header grows on mobile and when navigation wraps.
+    const header=document.querySelector('.crm-topbar');
+    const offset=(header?header.getBoundingClientRect().height:0)+16;
+    window.scrollTo({top:Math.max(0,window.scrollY+element.getBoundingClientRect().top-offset),behavior:'instant'});
+  }
   function show(number,{ask=true,focus=true}={}){
     if(!available.includes(number))return;
     if(number!==active&&ask&&dirty&&!window.confirm('You have unsaved changes. Switch steps without saving? Your edits will remain on this page until you reload or leave.'))return;
@@ -31,7 +37,7 @@
     root.querySelectorAll('[data-ob-next]').forEach(button=>button.hidden=available.indexOf(number)===available.length-1);
     const url=new URL(location.href);url.searchParams.set('step',number);history.replaceState(null,'',url);
     if(matchMedia('(max-width: 1000px)').matches)picker.open=false;
-    if(focus){const heading=root.querySelector('#ob-title-'+number);heading.focus({preventScroll:true});heading.scrollIntoView({block:'start',behavior:'auto'});}
+    if(focus){const heading=root.querySelector('#ob-title-'+number);heading.focus({preventScroll:true});reveal(heading);}
   }
   root.addEventListener('click',event=>{
     const button=event.target.closest('[data-ob-target],[data-ob-next],[data-ob-previous]');if(!button||button.disabled)return;
@@ -57,6 +63,6 @@
   // Preserve values when navigating backwards; browsers can restore a submitted page from cache.
   window.addEventListener('pageshow',event=>{if(event.persisted){submitting=false;root.querySelectorAll('form').forEach(form=>{delete form.dataset.submitting;form.removeAttribute('aria-busy');form.querySelectorAll('[aria-disabled]').forEach(button=>button.removeAttribute('aria-disabled'));});changed();}});
   if(location.hash==='#step10a-entry'&&!root.querySelector('#step10a-entry')?.hidden){
-    root.querySelector('#step10a-entry').scrollIntoView({block:'start'});
+    reveal(root.querySelector('#step10a-entry'));
   }
 })();
