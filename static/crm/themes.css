@@ -302,3 +302,9 @@ html[data-theme] body .production-detail .production-stage-node.hold{background:
 html[data-theme] body .production-detail .production-stage-node :is(strong,small){color:inherit!important}
 html[data-theme] body .step4-nav-toggle{background:var(--theme-nav)!important;color:var(--theme-nav-text)!important;border-color:var(--theme-border)!important;font-size:14px!important;min-height:40px}
 html[data-theme] body :is(.step3-action>svg,.step3-expand>summary svg){color:var(--theme-accent)!important;stroke:var(--theme-accent)!important}
+/* Legacy viewport-width screens must fit the padded content area, including scrollbars. */
+html[data-theme] body .crm-wrapper :is(.customer-page,.customer-detail-page,.opp-page,.costing-page,.costing-detail,.dash,.shipping-page,.shipping-detail,.calendar-page){max-width:100%!important;min-width:0;box-sizing:border-box}
+html[data-theme] body .crm-wrapper .mk-container{max-width:100%!important;min-width:0;box-sizing:border-box}
+html[data-theme] body :is(.client-note-message,.opp-product-thumb,.ops-country-lock){background:var(--theme-soft)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+html[data-theme] body .ops-country-badge b{color:inherit!important}
+html[data-theme] body .customer-page-chip.active{background:var(--theme-button)!important;color:var(--theme-button-text)!important;border-color:var(--theme-button)!important}
