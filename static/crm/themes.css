@@ -293,3 +293,12 @@ html[data-theme] body :is(button,input,select,textarea):disabled{opacity:1!impor
 html[data-theme] body :is(.production-raw-grid>div,.production-actual-row){background:var(--theme-soft)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
 
 html[data-theme] body .crm-wrapper .lead-detail-page .lead-density-actions-panel .top-links .action-btn{font-size:14px!important;min-height:40px!important;padding:8px 10px!important;line-height:1.4!important}
+/* Existing completed/current/held stage controls use paired accessible status colors. */
+html[data-theme] body .production-detail .production-stage-node{background:var(--theme-panel)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+html[data-theme] body .production-detail .production-stage-node.done{background:var(--theme-green-bg)!important;color:var(--theme-green)!important}
+html[data-theme] body .production-detail .production-stage-node.current{background:var(--theme-blue-bg)!important;color:var(--theme-blue)!important}
+html[data-theme] body .production-detail .production-stage-node.delay{background:var(--theme-red-bg)!important;color:var(--theme-red)!important}
+html[data-theme] body .production-detail .production-stage-node.hold{background:var(--theme-amber-bg)!important;color:var(--theme-amber)!important}
+html[data-theme] body .production-detail .production-stage-node :is(strong,small){color:inherit!important}
+html[data-theme] body .step4-nav-toggle{background:var(--theme-nav)!important;color:var(--theme-nav-text)!important;border-color:var(--theme-border)!important;font-size:14px!important;min-height:40px}
+html[data-theme] body :is(.step3-action>svg,.step3-expand>summary svg){color:var(--theme-accent)!important;stroke:var(--theme-accent)!important}
