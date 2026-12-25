@@ -1216,6 +1216,87 @@ def financial_quick_costing_timeline(request, pk):
     return redirect("quick_costing_detail", pk=pk)
 
 
+# Presentation helpers for the existing setup mode; no financial state changes.
+def _opening_ui_step(kind, side):
+    if kind == 'BANK_CASH':
+        return 2 if side == 'BD' else 1
+    return {'RECEIVABLE':3, 'AR_CONTROL':3, 'CUSTOMER_DEPOSIT':3,
+            'PAYABLE':4, 'AP_CONTROL':4, 'SUPPLIER_ADVANCE':4, 'SALARY':5,
+            'INVENTORY':6, 'FIXED_ASSET':6, 'OTHER_ASSET':6}.get(kind, 7)
+
+
+def _opening_ui_context(checklist, form, selected, request):
+    titles = ('Canada Bank and Cash Balances', 'Bangladesh Bank and Cash Balances',
+              'Outstanding Customer Payments', 'Outstanding Supplier Bills',
+              'Outstanding Employee Salaries', 'Inventory and Company Assets',
+              'Owner Investments and Liabilities', 'Financial Reconciliation',
+              'Accountant and CEO Approval')
+    descriptions = ('Prepare each Canadian bank or cash account separately.',
+        'Prepare verified factory bank, cash and mobile account balances.',
+        'Review unpaid invoices and customer deposits without entering them twice.',
+        'Review unpaid bills and supplier advances against the original sources.',
+        'Record unpaid salary obligations, not a second payroll expense.',
+        'Use inventory counts, asset registers and supporting schedules.',
+        'Separate owner loans, investments, other liabilities and opening equity.',
+        'Compare saved targets and original records before accountant verification.',
+        'Review saved drafts, request independent verification and approve preparation.')
+    sides = accessible_financial_sides(request.user)
+    steps = [dict(number=i+1, title=title, description=descriptions[i], items=[],
+                  available=(i!=0 or 'CA' in sides) and (i!=1 or 'BD' in sides)) for i,title in enumerate(titles)]
+    for row in checklist['rows']:
+        number = _opening_ui_step(row['kind'], row['side']);row['ui_step']=number
+        row['ui_status'] = 'Pending Review' if row['stage']==2 else row['status']
+        row['ui_tone'] = 'neutral' if row['not_applicable'] else ('neutral','draft','pending','verified','verified','verified')[row['stage']]
+        row['requires_attention'] = row['mapping_missing'] or bool(row['missing_amounts'])
+        row['entry_url'] += '&step='+str(number)+'#step10a-entry'
+        if row['draft_url']:row['draft_url'] += '&step='+str(number)+'#step10a-entry'
+        steps[number-1]['items'].append(row)
+    kind = form['balance_kind'].value() or 'BANK_CASH'
+    side = form['side'].value() or ('CA' if 'CA' in sides else 'BD')
+    editor_step = _opening_ui_step(kind, side)
+    active = str(request.GET.get('step',editor_step))
+    active = int(active) if active.isdigit() and 1<=int(active)<=9 else editor_step
+    if not steps[active-1]['available']:active=editor_step
+    if form.is_bound and form.errors:active=editor_step
+    kind_fields = {'bank_account':('BANK_CASH',), 'customer':('RECEIVABLE','CUSTOMER_DEPOSIT'),
+        'invoice':('RECEIVABLE',), 'supplier':('PAYABLE','SUPPLIER_ADVANCE'), 'supplier_bill':('PAYABLE',),
+        'employee_reference':('SALARY','INVENTORY','FIXED_ASSET','OTHER_ASSET','OWNER_LOAN','OWNER_INVESTMENT','LIABILITY','EQUITY')}
+    sections = []
+    for title,names,advanced in (
+        ('Balance details',('balance_kind','side','currency','closing_date','balance_status','native_amount','bank_account','customer','invoice','supplier','supplier_bill','employee_reference'),False),
+        ('Source and supporting information',('source_reference','supporting_document','notes','reconciliation_notes'),False),
+        ('Accounting details - confirm with your accountant',('balance_account','balance_direction','offset_account','rate_to_cad','rate_to_bdt'),True)):
+        fields=[]
+        for name in names:
+            field=form[name];allowed=kind_fields.get(name,())
+            fields.append(dict(field=field, kinds=' '.join(allowed), hidden=bool(allowed and kind not in allowed and not field.value() and not field.errors)))
+        sections.append(dict(title=title, fields=fields, advanced=advanced,
+            expanded=any(row['field'].errors for row in fields)))
+    next_step=next((step['number'] for step in steps if step['number']>editor_step and step['available']),9)
+    return dict(opening_steps=steps, opening_active_step=active, opening_editor_step=editor_step,
+        opening_editor_visible=bool(selected or form.is_bound or request.GET.get('kind') or request.GET.get('bank_account')),
+        opening_field_sections=sections, opening_next_step=next_step,
+        opening_pending=checklist['total']-checklist['prepared'])
+
+
+def _opening_reconciliation_display(context):
+    """Present subtotals of existing calculated targets. Do not change reconciliation."""
+    rows=context['balance_rows']
+    ids={row['after_values__balance_account_id'] for row in rows if row['after_values__balance_account_id']}
+    types=dict(FinancialAccount.objects.filter(pk__in=ids).values_list('pk','account_type')) if ids else {}
+    cards=[]
+    for totals in context['closing_totals']:
+        card=dict(totals)
+        for key,account_type in (('assets','ASSET'),('liabilities','LIABILITY'),('equity','EQUITY')):
+            values=[row['target'] for row in rows if not row['comparison_only'] and
+                    row['side']==totals['side'] and row['currency']==totals['currency'] and
+                    types.get(row['after_values__balance_account_id'])==account_type]
+            card[key]=None if not values or any(value is None for value in values) else sum(values,Decimal('0'))*(1 if key=='assets' else -1)
+        cards.append(card)
+    context['display_cards']=cards
+    return context
+
+
 @require_http_methods(['GET', 'POST'])
 @require_financial_permission('adjustment_create')
 def opening_balance_setup_context_view(request):
@@ -1238,7 +1319,7 @@ def opening_balance_setup_context_view(request):
         if request.method != 'GET':
             raise PermissionDenied('Preparation detail sections are read only.')
         if panel == 'reconciliation':
-            context = opening_full_reconciliation(request.user)
+            context = _opening_reconciliation_display(opening_full_reconciliation(request.user))
         elif panel == 'history':
             try:
                 context = opening_history_preview(request.user, request.GET.get('kind','receivables'), request.GET.get('page',1))
@@ -1275,17 +1356,23 @@ def opening_balance_setup_context_view(request):
                         if doc:
                             record.evidence_documents.add(doc)
                         messages.success(request, 'Opening draft saved. No balance was posted or account activated.')
-                        return redirect(reverse('finance_operations_center') + f'?setup=opening&draft={record.pk}')
+                        step = _opening_ui_step(record.after_values['balance_kind'], record.side)
+                        if request.POST.get('ui_navigation') == 'continue':
+                            step += 1
+                            if step == 2 and 'BD' not in accessible_financial_sides(request.user): step = 3
+                        return redirect(reverse('finance_operations_center') + f'?setup=opening&draft={record.pk}&step={step}')
                 elif action == 'applicability':
                     set_opening_applicability(actor=request.user, side=request.POST.get('item_side'),
                         item=request.POST.get('item_key'), not_applicable=request.POST.get('not_applicable') == 'yes',
                         reason=request.POST.get('applicability_reason'), version=request.POST.get('item_version'))
                     messages.success(request, 'Checklist applicability saved with audit history. No balance was created or activated.')
-                    return redirect(reverse('finance_operations_center') + '?setup=opening#step10a-checklist')
+                    ui_step = request.POST.get('ui_step', '1')
+                    ui_step = ui_step if ui_step in tuple(str(n) for n in range(1,8)) else '1'
+                    return redirect(reverse('finance_operations_center') + f'?setup=opening&step={ui_step}')
                 elif action == 'submit_review' and selected:
                     submit_opening_setup(selected, actor=request.user, notes=request.POST.get('decision_notes'))
                     messages.success(request, 'Submitted for accountant review. Final verification and activation remain separate.')
-                    return redirect(reverse('finance_operations_center') + f'?setup=opening&draft={selected.pk}')
+                    return redirect(reverse('finance_operations_center') + f'?setup=opening&draft={selected.pk}&step=9')
                 elif action in ('verify', 'approve', 'reject') and selected:
                     if action == 'verify':
                         verify_opening_setup(selected, actor=request.user, notes=request.POST.get('decision_notes'))
@@ -1293,7 +1380,7 @@ def opening_balance_setup_context_view(request):
                         decide_opening_setup(selected, actor=request.user, approve=action == 'approve',
                             notes=request.POST.get('decision_notes'), confirm_self_approval=request.POST.get('confirm_self_approval') == 'yes')
                     messages.success(request, 'Setup review saved. Final activation and posting remain disabled.')
-                    return redirect(reverse('finance_operations_center') + f'?setup=opening&draft={selected.pk}')
+                    return redirect(reverse('finance_operations_center') + f'?setup=opening&draft={selected.pk}&step=9')
                 else:
                     raise FinancialAdjustmentError('Select a valid setup action and existing draft.')
         except (FinancialAdjustmentError, ValidationError, ValueError) as exc:
@@ -1317,10 +1404,12 @@ def opening_balance_setup_context_view(request):
     if currency in ('CAD', 'USD', 'BDT'): filtered = filtered.filter(currency=currency)
     page = None if selected else Paginator(filtered.select_related('debit_account', 'credit_account').order_by('-modified_at'), 30).get_page(request.GET.get('page'))
     documents = display_rows(selected._opening_documents, FinancialDocument) if selected else []
-    return render(request, 'crm/financial_core/_opening_setup.html', _common(request,
+    checklist = opening_checklist(request.user, bank_rows)
+    ui = _opening_ui_context(checklist, form, selected, request)
+    return render(request, 'crm/financial_core/_opening_setup.html', _common(request, **ui,
         opening_form=form, opening_selected=selected, opening_page=page, opening_documents=documents, opening_action_error=action_error,
         opening_issues=opening_setup_issues(selected) if selected else [],
-        preparation_checklist=opening_checklist(request.user, bank_rows),
+        preparation_checklist=checklist,
         accounting_start=ACCOUNTING_START, closing_date=OPENING_CLOSING_DATE,
         can_verify_opening=ROLE_FINANCE in operations_role_names(request.user) and not has_final_finance_approval_authority(request.user),
         can_approve_opening=has_final_finance_approval_authority(request.user),

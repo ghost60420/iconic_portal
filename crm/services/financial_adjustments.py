@@ -551,7 +551,7 @@ def opening_checklist_definitions(actor, banks):
 
 
 def opening_checklist(actor, banks):
-    from django.db.models import Case, When, Value, IntegerField, Min, Count, Window, F
+    from django.db.models import Case, When, Value, IntegerField, Min, Count, Window, F, Exists, OuterRef
     from django.db.models.functions import RowNumber
     from crm.services.financial_permissions import accessible_financial_sides
     from urllib.parse import urlencode
@@ -562,9 +562,14 @@ def opening_checklist(actor, banks):
         When(state='SUBMITTED', after_values__accountant_status='VERIFIED', then=Value(3)),
         When(state='DRAFT', after_values__preparation_status='READY_FOR_REVIEW', then=Value(2)),
         default=Value(1), output_field=IntegerField())
+    # Presentation metadata uses the same grouped query; evidence joins must not multiply balances.
+    from crm.models import FinancialDocument
+    evidence = FinancialDocument.objects.filter(adjustment_requests=OuterRef('pk'))
     groups = list(opening_setup_queryset(actor).exclude(state='REJECTED').values(
         'side', 'currency', 'after_values__balance_kind', 'after_values__form_values__bank_account'
-    ).annotate(stage=Min(stage), records=Count('pk'), first_id=Min('pk')).order_by())
+    ).annotate(stage=Min(stage), records=Count('pk'), first_id=Min('pk'),
+        display_amount=Min('native_amount'), missing_amounts=Count('pk', filter=Q(native_amount__isnull=True)),
+        evidenced_records=Count('pk', filter=Exists(evidence))).order_by())
     decisions = FinancialAuditEvent.objects.filter(action='OPENING_APPLICABILITY',
         after_value__side__in=accessible_financial_sides(actor), after_value__closing_date=OPENING_CLOSING_DATE.isoformat()
     ).annotate(latest=Window(RowNumber(), partition_by=F('source_reference'), order_by=F('id').desc())).filter(latest=1)
@@ -576,6 +581,9 @@ def opening_checklist(actor, banks):
         row.update(stage=min((g['stage'] for g in matches), default=0), records=sum(g['records'] for g in matches),
             version=decision.pk if decision else 0, reason=decision.reason if decision else '',
             not_applicable=bool(decision and decision.after_value.get('not_applicable') and not matches))
+        row['display_amount'] = matches[0]['display_amount'] if len(matches)==1 and row['records']==1 else None
+        row['missing_amounts'] = sum(g['missing_amounts'] for g in matches)
+        row['evidenced_records'] = sum(g['evidenced_records'] for g in matches)
         row['status'] = 'Not applicable' if row['not_applicable'] else OPENING_STAGES[row['stage']]
         row['currencies'] = ', '.join(sorted({g['currency'] for g in matches}))
         params = dict(setup='opening', kind=row['kind'], side=row['side'], currency=row['currency'])
