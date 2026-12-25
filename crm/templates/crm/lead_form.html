@@ -1,7 +1,8 @@
 {% load static crm_people %}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme-key="iconic-theme-{{ request.user.pk|default:'guest' }}">
 <head>
+  <script src="{% static 'crm/themes.js' %}?v=step6-1"></script>
   <meta charset="utf-8">
   <title>{% if lead %}Edit lead{% else %}Add lead{% endif %} - Iconic CRM</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -231,12 +232,14 @@
     }
   </style>
   <link rel="stylesheet" href="{% static 'crm/lead_form.css' %}?v=sales-workspace-20260508-errors">
+  <link rel="stylesheet" href="{% static 'crm/themes.css' %}?v=step10c-1">
+  <script defer src="{% static 'crm/theme_components.js' %}?v=step10c-1"></script>
 </head>
 
-<body class="lead-edit-body">
+<body class="lead-edit-body crm-standalone">
   {% include "crm/navbar.html" %}
 
-  <div class="wrapper lead-edit-page">
+  <div class="wrapper lead-edit-page crm-wrapper">
 
     <section class="top-bar lead-edit-hero">
       <div class="lead-edit-hero-copy">

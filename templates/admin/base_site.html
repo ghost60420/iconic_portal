@@ -1,0 +1,14 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+{# Jazzmin uses its own base, so this bridge reuses CRM styling without copying admin pages. #}
+{% block extrahead %}
+  {{ block.super }}
+  <script>document.documentElement.dataset.themeKey = "iconic-theme-{{ request.user.pk|default:'guest' }}";</script>
+  <script src="{% static 'crm/themes.js' %}?v=step6-1"></script>
+{% endblock %}
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'crm/themes.css' %}?v=step10c-1">
+{% endblock %}
+{% block bodyclass %}{{ block.super }} crm-admin{% endblock %}
+{% block page_actions %}{{ block.super }}{% include "crm/partials/theme_selector.html" %}{% endblock %}

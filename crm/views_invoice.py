@@ -1639,6 +1639,12 @@ def _invoice_reference_images(inv: Invoice):
         opportunity = getattr(order, "opportunity", None)
 
     if opportunity:
+        # The production lookup already covered this exact opportunity/lead set.
+        # Reuse its empty result instead of repeating the same display-only query.
+        if order and order.opportunity_id == opportunity.pk and (
+            not opportunity.lead_id or order.lead_id == opportunity.lead_id
+        ):
+            return []
         return list(reference_images_for_opportunity(opportunity))
     return []
 
