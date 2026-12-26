@@ -82,3 +82,9 @@ Fresh server-local preparation checkpoint: `/home/ec2-user/iconic_portal/backups
 After visual acceptance and separate exact-commit production approval, reconfirm host/branch/version, show the reviewed commands, create a new current recovery checkpoint, rerun release checks against a secure server-local current snapshot, review the two additive migrations and deploy only the approved release. No current business data may be replaced by fixtures. Restart only the confirmed application service if deployment requires it.
 
 If a mandatory live check fails, revert application code and static assets to the recorded baseline, retain additive database columns, and preserve all new business transactions. Do not restore the live database or reverse migrations that would discard new metadata without separate explicit approval.
+
+## Deployment preflight refinements
+
+Customer Journey reuses the existing request-local permission loader to join employee profile and department data; production-snapshot Finance/Manager cold requests fell from 9 to 7 queries without permission changes. Two legacy light-theme surfaces were corrected for populated-history and empty-costing contrast.
+
+During live acceptance, a temporary `.modernization-release-hold` file blocks writes only to the new collaboration endpoint. Existing workflows keep operating. The deployment removes the hold only after every live gate passes. This prevents new confidential/customer-linked threads from being created during the automatic rollback window. After normal use begins, a later rollback must first check for new collaboration metadata and retain its security guards; blindly restoring an old model that cannot understand confidential threads is not safe. No financial activation is performed.

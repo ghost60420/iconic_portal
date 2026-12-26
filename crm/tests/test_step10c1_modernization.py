@@ -258,3 +258,15 @@ class ModernizationTests(TestCase):
                     response=self.client.get(self.url('customer',self.customer.pk),{'filter':'journey'})
                 self.assertEqual(response.status_code,200)
                 self.assertLessEqual(len(queries),8,(user.pk,temperature,len(queries)))
+
+    def test_release_hold_preserves_draft_and_blocks_new_collaboration_writes(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory,override_settings(BASE_DIR=Path(directory)):
+            flag=Path(directory)/'.modernization-release-hold';flag.write_text('isolated rollout')
+            self.client.force_login(self.ceo);before=LeadComment.objects.count();data=self.data()
+            self.assertEqual(self.client.get(self.url()).status_code,200)
+            self.assertEqual(self.client.post(self.url(),data).status_code,503)
+            self.assertEqual(LeadComment.objects.count(),before)
+            flag.unlink()
+            self.assertEqual(self.client.post(self.url(),data).status_code,200)
+            self.assertEqual(LeadComment.objects.count(),before+1)

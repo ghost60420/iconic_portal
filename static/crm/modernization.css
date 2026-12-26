@@ -116,3 +116,9 @@ html[data-theme=corporate] .production-filters .production-filter-actions{grid-c
 /* Open analysis uses the full row; collapsed summaries never stretch into empty columns. */
 .m10-grid{align-items:start}
 .m10-grid>details[open]{grid-column:1/-1}
+
+/* Legacy populated/empty sections use the selected light-theme surface. */
+html[data-theme=corporate] .customer-timeline-item,
+html[data-theme=professional] .customer-timeline-item,
+html[data-theme=corporate] .opp-quick-costing-block,
+html[data-theme=professional] .opp-quick-costing-block{background:var(--theme-soft)!important;border-color:var(--theme-border)!important;color:var(--theme-text)!important}

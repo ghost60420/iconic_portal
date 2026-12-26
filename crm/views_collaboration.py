@@ -4,7 +4,8 @@ from pathlib import Path
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied,ValidationError
 from django.db import transaction
-from django.http import HttpResponseBadRequest
+from django.http import HttpResponseBadRequest, HttpResponse
+from django.conf import settings
 from django.shortcuts import get_object_or_404,render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
@@ -19,6 +20,8 @@ def collaboration_panel(request,kind,pk):
     from crm.services.operations_permissions import prepare_request_permissions
     prepare_request_permissions(request.user)
     record=target_record(request.user,kind,pk)
+    if request.method=='POST' and (Path(settings.BASE_DIR)/'.modernization-release-hold').exists():
+        return HttpResponse('Collaboration updates are temporarily paused while release verification finishes. Your draft has not been submitted; please retry shortly.',status=503)
     qs=comments_for(request.user,kind,record)
     try:
         if request.method=='POST':
