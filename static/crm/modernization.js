@@ -15,19 +15,53 @@
   }catch(e){const notice=document.createElement('p');notice.setAttribute('role','alert');notice.textContent=e.message||'Unable to load. Please try again.';body.prepend(notice);box.dataset.loaded='';}
   finally{body.setAttribute('aria-busy','false');}
  }
+ function clearFragments(){for(const key of pending.keys())if(key.startsWith('/collaboration/'))pending.delete(key);}
+ function showError(box,message){const p=document.createElement('p');p.setAttribute('role','alert');p.textContent=message;box.querySelector('.m10-body').prepend(p);}
  document.querySelectorAll('[data-m10-url]').forEach(box=>{
-  box.addEventListener('toggle',()=>{if(box.open&&!box.dataset.loaded)load(box,box.dataset.m10Url);});
+  const initial=()=>{if(box.open&&!box.dataset.loaded&&!box.dataset.loading){box.dataset.loading='true';load(box,box.dataset.m10Url).finally(()=>delete box.dataset.loading);}};
+  box.addEventListener('toggle',initial);
+  initial();
   box.addEventListener('click',e=>{
    const link=e.target.closest('[data-m10-link]');if(link){e.preventDefault();const u=new URL(box.dataset.m10Url,location.origin);u.search=link.getAttribute('href');load(box,u.pathname+u.search);}
-   const reply=e.target.closest('[data-m10-reply]');if(reply){const field=box.querySelector('[name=reply_to]');if(field){field.value=reply.dataset.m10Reply;box.querySelector('[data-m10-reply-label]').textContent='Replying to note #'+field.value;box.querySelector('textarea[name=content]').focus();}}
+   const reply=e.target.closest('[data-m10-reply]');
+   if(reply){const form=box.querySelector('[data-m10-note]');if(form){form.querySelector('[name=reply_to]').value=reply.dataset.m10Reply;form.dataset.replyUrl=reply.dataset.m10ReplyUrl;const label=form.querySelector('[data-m10-reply-label]');label.hidden=false;label.textContent='Replying to note #'+reply.dataset.m10Reply;form.querySelector('[data-m10-cancel-reply]').hidden=false;form.querySelector('textarea').focus();}}
+   if(e.target.closest('[data-m10-cancel-reply]')){const form=box.querySelector('[data-m10-note]');form.querySelector('[name=reply_to]').value='';delete form.dataset.replyUrl;form.querySelector('[data-m10-reply-label]').hidden=true;form.querySelector('[data-m10-cancel-reply]').hidden=true;}
   });
   box.addEventListener('submit',async e=>{
    const f=e.target;if(!f.matches('[data-m10-form],[data-m10-filter]'))return;e.preventDefault();if(f.dataset.saving)return;
    if(f.matches('[data-m10-filter]')){const u=new URL(box.dataset.m10Url,location.origin);new FormData(f).forEach((v,k)=>u.searchParams.set(k,v));load(box,u.pathname+u.search);return;}
+   const data=new FormData(f);let url=f.getAttribute('action')||box.dataset.m10Url;
+   const isNote=f.matches('[data-m10-note]');
+   let legacy=f.matches('[data-m10-legacy-form],[data-m10-legacy-note]');
+   if(isNote){
+    const content=f.querySelector('textarea').value.trim(),file=data.get('attachment');
+    if(!content&&!(file&&file.size)){showError(box,'Write a note or attach a file first.');return;}
+    // Categorized notes and replies use the existing validated collaboration handler.
+    // Ordinary notes keep the original module handler and its activity side effects.
+    if(!legacy||data.get('reply_to')||data.get('category')!=='other'){
+     legacy=false;url=f.dataset.replyUrl||f.dataset.m10NoteUrl;data.set('action','add');data.set('content',content);data.delete('comment_text');
+    }
+   }
    f.dataset.saving='true';const b=f.querySelector('button[type=submit],button:not([type])');if(b)b.disabled=true;
-   await load(box,box.dataset.m10Url,{method:'POST',body:new FormData(f)});f.dataset.saving='';if(b)b.disabled=false;
+   try{
+    const response=await fetch(url,{method:'POST',body:data,credentials:'same-origin'});
+    const html=await response.text();
+    if(!response.ok)throw Error(html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,220)||'Unable to save this note.');
+    if(legacy){
+     const doc=new DOMParser().parseFromString(html,'text/html');const error=doc.querySelector('.alert-error,.alert-danger');
+     if(error)throw Error(error.textContent.trim());
+     if(response.redirected&&new URL(response.url).pathname.includes('/login'))throw Error('Your session has expired. Sign in before saving.');
+    }
+    clearFragments();await load(box,box.dataset.m10Url);
+   }catch(error){showError(box,error.message||'Unable to save. Your draft remains here.');}
+   finally{delete f.dataset.saving;if(b)b.disabled=false;}
   });
  });
+ // Measure the real fixed header instead of assuming a height at each viewport/theme.
+ const header=document.querySelector('.crm-topbar');
+ function setPanelOffset(){const corporate=document.documentElement.dataset.theme==='corporate'&&innerWidth>=1100;document.documentElement.style.setProperty('--compact-header-offset',(corporate?0:Math.ceil(header?.getBoundingClientRect().height||0))+'px');}
+ if(header&&window.ResizeObserver)new ResizeObserver(setPanelOffset).observe(header);
+ window.addEventListener('resize',setPanelOffset);new MutationObserver(setPanelOffset).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});setPanelOffset();
  document.querySelectorAll('[data-m10-sales-view]').forEach(b=>b.addEventListener('click',()=>{
   const mode=b.dataset.m10SalesView;document.querySelectorAll('[data-m10-sales-view]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
   document.querySelectorAll('[data-m10-sales-layout]').forEach(x=>x.hidden=x.dataset.m10SalesLayout!==mode);

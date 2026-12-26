@@ -597,62 +597,8 @@
         <div class="opp-panel-head">
           <div>
             <p class="opp-section-kicker">Communication</p>
-            <h2>Notes and recent updates</h2>
+            <h2>Recent updates</h2>
           </div>
-        </div>
-
-        <form method="post" enctype="multipart/form-data" class="opp-note-form">
-          {% csrf_token %}
-          <input type="hidden" name="action" value="add_comment">
-          <textarea name="comment_text" rows="3" placeholder="Write a note about this opportunity" data-mention-input data-mention-url="{% url 'mention_suggestions' %}"></textarea>
-          <div class="opp-note-actions">
-            <label>
-              <span>Attachment</span>
-              <input type="file" name="attachment">
-            </label>
-            <button class="opp-btn opp-btn--primary" type="submit">Save note</button>
-          </div>
-        </form>
-
-        <div class="opp-comment-list">
-          {% if comments %}
-            {% for c in comments %}
-              <article class="opp-comment">
-                <div class="opp-comment-head">
-                  {% include "crm/includes/chatter_identity.html" with c=c %}
-                  <span>
-                    {% if c.production %} · Production{% elif c.opportunity %} · Opportunity{% else %} · Lead{% endif %}
-                    {% if c.is_ai %} · AI{% endif %}
-                  </span>
-                </div>
-                <p>{{ c.content|highlight_mentions|linebreaksbr }}</p>
-                {% if c.attachment %}
-                  <div class="opp-muted">
-                    {% with c.attachment.name|cut:"chatter_attachments/" as attachment_name %}
-                      <a href="{{ c.attachment.url }}" target="_blank" rel="noopener">{{ attachment_name|default:"Attachment" }}</a>
-                    {% endwith %}
-                  </div>
-                {% endif %}
-                <div class="opp-comment-actions">
-                  {% if c.production %}
-                    <a href="{% url 'production_detail' c.production.pk %}">Open production</a>
-                  {% elif c.opportunity %}
-                    <a href="{% url 'opportunity_detail' c.opportunity.pk %}">Open opportunity</a>
-                  {% elif c.lead %}
-                    <a href="{% url 'lead_detail' c.lead.pk %}">Open lead</a>
-                  {% endif %}
-                  <form method="post">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="toggle_pin_comment">
-                    <input type="hidden" name="comment_id" value="{{ c.id }}">
-                    <button type="submit" class="opp-btn opp-btn--tiny opp-btn--ghost">{% if c.pinned %}Unpin{% else %}Pin{% endif %}</button>
-                  </form>
-                </div>
-              </article>
-            {% endfor %}
-          {% else %}
-            <p class="opp-muted">No chatter notes yet.</p>
-          {% endif %}
         </div>
 
         <details class="opp-subdetails">

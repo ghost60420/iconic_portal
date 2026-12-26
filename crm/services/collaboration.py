@@ -41,11 +41,22 @@ def extended_comment_visibility(user):
         q|=unlinked & (Q(quotation__in=quotation_scope(user))|Q(quick_quotation__in=quotation_scope(user,QuickCosting)))
     return q
 
-def comments_for(user,kind,record):
+def comments_for(user,kind,record,*,shared=False):
     from crm.services.chatter_permissions import visible_chatter_comments
     qs=visible_chatter_comments(user)
     if kind=='customer':
         qs=qs.filter(Q(customer=record)|Q(lead__customer=record)|Q(opportunity__customer=record)|Q(opportunity__lead__customer=record)|Q(production__customer=record)|Q(quotation__customer=record)|Q(quick_quotation__opportunity__customer=record))
+    elif shared and kind=='lead':
+        qs=qs.filter(Q(lead=record)|Q(opportunity__lead=record)|Q(production__lead=record))
+    elif shared and kind=='opportunity':
+        scope=Q(opportunity=record)|Q(production__opportunity=record)
+        if record.lead_id:scope|=Q(lead_id=record.lead_id,opportunity__isnull=True,production__isnull=True)
+        qs=qs.filter(scope)
+    elif shared and kind=='production':
+        scope=Q(production=record)
+        if record.opportunity_id:scope|=Q(opportunity_id=record.opportunity_id)
+        if record.lead_id:scope|=Q(lead_id=record.lead_id,opportunity__isnull=True,production__isnull=True)
+        qs=qs.filter(scope)
     else:qs=qs.filter(**{TARGET_FIELDS[kind]:record})
     return qs.select_related('author_user__employee_profile','reply_to__author_user__employee_profile').order_by('-pinned','-created_at','-pk')
 

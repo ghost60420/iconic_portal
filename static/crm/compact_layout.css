@@ -1,0 +1,256 @@
+/* Step 10C.2: shared screen density. Existing theme colors, controls and data stay intact.
+   Kept outside print so customer-facing PDFs/printed documents retain their layout. */
+@media screen {
+  html[data-theme] body {
+    --compact-gap: 8px;
+    --compact-card-pad: 10px;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.4;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  html[data-theme] body .crm-wrapper { padding: 12px 14px 28px !important; }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :where(div,span,p,small,li,dt,dd,strong,em) {
+    font-size: inherit !important;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(h1,.page-title,.lead-title,.opp-title,.fc-title,.acct-title,.exec-title,.ar-title,.ap-title,.pl-title,.bs-title,.cf-title,.bva-title,.kpi-title,.ff-title,.bd-title,.ca-master-title,.pp-title) {
+    font-size: 24px !important; font-weight: 600 !important;
+    line-height: 1.2; letter-spacing: -.015em; margin-block: 0 6px;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(h2,.section-title,.table-title,.card-title) {
+    font-size: 16px !important; font-weight: 600 !important;
+    line-height: 1.3; margin-block: 0 6px;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(h3,h4,h5,h6) {
+    font-size: 15px !important; font-weight: 600 !important; line-height: 1.35; margin-block: 0 5px;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(p,small,.small,.muted,.text-muted,[class$="-muted"],[class$="-subtitle"],[class$="-sub"],[class$="-hint"],[class$="-help"],[class$="-note"]) {
+    font-size: 13px !important; font-weight: 400 !important; line-height: 1.4;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) p { margin-block: 4px 6px; }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(label,legend,dt,.label,[class$="-label"],.field>span) {
+    font-size: 12px !important; font-weight: 500 !important; line-height: 1.35;
+    letter-spacing: normal !important; text-transform: none !important;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.m10-kicker,[class$="-eyebrow"],[class$="-kicker"],.summary-title,.step4-date) {
+    font-size: 12px !important; font-weight: 500 !important;
+    letter-spacing: normal !important; text-transform: none !important; margin-block: 0 4px;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) strong { font-weight: 600; }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.summary-sub,.lead-compact-meta,.lead-contact,.lead-next-action,.production-hero-meta,.customer-hero-meta,.opp-comment-head,.comment-meta,.m10-note time) {
+    font-weight: 400 !important; line-height: 1.4;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.production-hero-title,.lead-company-name>strong,.customer-name,.p10c2-file-heading strong) {
+    font-size: 13px !important; font-weight: 600 !important; line-height: 1.4;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.m10-stat strong,.step4-kpi strong,.lead-stat strong,.step3-kpi strong,.customer-summary-card>strong,.production-stat>strong) {
+    font-size: 22px !important; line-height: 1.2; font-weight: 600 !important; margin-block: 4px;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.summary-line,.production-snapshot-card strong,.opp-snapshot-card strong,.workflow-order-summary-item,.production-info-grid strong,.customer-info-grid strong) {
+    font-size: 14px !important; font-weight: 600 !important; line-height: 1.35;
+  }
+  /* Compact actual controls, retaining existing primary/destructive colors and confirmations. */
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(button:not(.btn-close),.btn,.button,.action-btn,.wa-btn,.fc-btn,.opp-btn,.lead-btn,.production-btn,.production-doc-link,.production-doc-static,.customer-btn,.step4-button,.crm-btn,.btn-main,.btn-ghost,.page-chip,.sort-btn,.tab,.crm-record-tool-button,.lead-quick-view>summary) {
+    min-height: 30px !important; height: auto; padding: 5px 9px !important;
+    font-size: 12px !important; font-weight: 500 !important; line-height: 1.35;
+    gap: 5px; white-space: normal; overflow-wrap: anywhere; box-shadow: none !important;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(button,.btn,.action-btn,.opp-btn,.lead-btn,.production-btn,.customer-btn) :is(span,strong,small) {
+    font-size: inherit !important; font-weight: inherit !important;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.top-links,.lead-detail-action-row,.lead-row-actions,.opp-action-bar,.opp-panel-actions,.opp-row-actions,.opp-note-actions,.opp-comment-actions,.production-hero-actions,.production-panel-actions,.production-doc-links,.production-timeline-actions,.production-row-actions,.customer-hero-actions,.m10-actions,.p10c2-actions,.crm-record-tools) {
+    display: flex; flex-flow: row wrap; align-items: center; gap: 6px !important;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.lead-row-actions,.m10-actions,.p10c2-actions,.production-hero-actions,.customer-hero-actions) > form { margin: 0; }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.step4-action,.step3-action-card,.step3-action,.ops-action) {
+    min-height: 0 !important; height: auto !important; padding: 10px !important;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.step4-action strong,.step3-action-card strong,.step3-action strong,.ops-action strong) { font-size: 14px !important; }
+  /* No field rules or values change. Larger mobile controls are restored below. */
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),select,.form-control,.form-select) {
+    min-height: 32px !important; padding: 5px 8px !important; font-size: 13px !important; line-height: 1.4;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) textarea {
+    min-height: 64px !important; padding: 6px 8px !important; font-size: 13px !important; line-height: 1.4;
+    max-width: 100%; resize: vertical;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) option { font-size: 13px; }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.errorlist,.invalid-feedback,.field-error) { font-size: 13px !important; }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) input::file-selector-button { font: inherit; padding: 4px 7px; }
+  /* Tables retain every column and their existing local scroll wrappers. */
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) table { font-size: 13px !important; }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(th,td) {
+    padding: 7px 8px !important; font-size: 13px !important; line-height: 1.35;
+    vertical-align: top; overflow-wrap: anywhere;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) th {
+    font-size: 12px !important; font-weight: 600 !important; text-transform: none !important; letter-spacing: normal !important;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) td :is(.lead-company-name>strong,.customer-name) { font-size: 13px !important; }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(.badge,.status-badge,.status-pill,.production-status-badge,.production-stage-pill,.lead-source-badge,.lead-badge,.opp-badge,.opp-stage-badge,.customer-pill,[data-ui-tone]) {
+    font-size: 12px !important; font-weight: 500 !important; min-height: 0; padding: 2px 6px; line-height: 1.4; text-transform: none;
+  }
+  /* Content-based cards and compact related information grids. */
+  html[data-theme] body .crm-wrapper :is(.card,.panel,.box,.section,.cardx,.card-box,.m10-panel,.m10-lead-card,.step4-panel,.step3-expand,.step3-invoice-summary,.step3-action,.lead-panel,.lead-stat,.summary-card,.opp-panel,.opp-snapshot-card,.production-panel,.production-stat,.production-snapshot-card,.customer-card,.customer-summary-card,.fc-band,.pay-section,.bd-card,.ca-master-panel,.pp-card,.workflow-order-summary,.workflow-activity-timeline,.product-snapshot,.product-snapshot-card,.lead-core-section,.lead-intel-section,.lead-advanced-section) {
+    padding: var(--compact-card-pad) !important; min-height: 0 !important; min-width: 0;
+  }
+  html[data-theme] body .crm-wrapper :is(.m10-stat,.lead-stat,.summary-card,.customer-summary-card,.opp-snapshot-card,.production-stat,.production-snapshot-card,.step4-kpi,.pay-kpi) {
+    padding: 8px 10px !important; height: auto !important; min-height: 0 !important;
+  }
+  html[data-theme] body .crm-wrapper :is(.m10-panel,.lead-panel,.opp-panel,.production-panel,.customer-card,.section,.workflow-activity-timeline,.workflow-order-summary) { margin-block: 6px !important; }
+  html[data-theme] body .crm-wrapper :is(.m10-grid,.m10-stats,.m10-sales-cards,.step4-actions,.step4-country-grid,.step4-two-column,.step3-actions,.lead-shell,.lead-detail-shell,.lead-density-layout,.lead-density-main,.lead-density-side,.summary-grid,.lead-summary-grid,.opp-workspace-grid,.opp-main-column,.opp-side-column,.opp-snapshot-grid,.opp-info-grid,.opp-costing-grid,.opp-readiness-grid,.opp-form-grid,.production-detail-grid,.production-main-column,.production-side-column,.production-snapshot-grid,.production-summary-grid,.production-info-grid,.production-action-grid,.production-line-grid,.customer-detail-grid,.customer-main-column,.customer-side-column,.customer-summary-grid,.customer-info-grid,.product-snapshot-grid,.workflow-order-summary-grid,.p10c2-file-grid,.p10c2-fields) {
+    gap: var(--compact-gap) !important; align-items: start;
+  }
+  html[data-theme] body .crm-wrapper :is(.m10-stats,.opp-snapshot-grid,.production-snapshot-grid,.production-summary-grid,.customer-summary-grid,.summary-grid,.p10c2-fields,.p10c2-file-grid) { margin-block: 8px !important; }
+  html[data-theme] body .crm-wrapper :is(.lead-hero,.lead-detail-hero,.top-bar.lead-detail-hero,.opp-detail-hero,.production-detail-hero,.customer-detail-hero,.fc-hero,.m10-hero,.step4-attention,.dashboard-topbar) {
+    padding: 10px 12px !important; gap: 8px !important; min-height: 0 !important; margin-block: 0 8px !important;
+  }
+  html[data-theme] body .crm-wrapper :is(.lead-detail-page,.opp-detail-page,.production-detail,.customer-detail-page,.lead-page) {
+    width: 100% !important; max-width: 100% !important; min-width: 0;
+    margin: 0 auto 16px !important; padding-top: 0 !important; padding-bottom: 12px !important;
+  }
+  html[data-theme] body .crm-wrapper :is(.production-panel-head,.opp-panel-head,.customer-section-head,.lead-client-notes-header,.step4-section-heading) { gap: 6px !important; margin-bottom: 6px !important; }
+  html[data-theme] body .crm-wrapper :is(.production-info-grid>div,.production-line-grid>div,.production-side-metrics>div,.production-side-metrics>article,.opp-info-grid>div,.opp-costing-grid>article,.opp-readiness-grid>article,.customer-info-grid>div,.workflow-order-summary-cell) { padding: 8px !important; min-height: 0 !important; }
+  html[data-theme] body .crm-wrapper :is(.m10-list li,.opp-file-list li,.production-file-row,.customer-timeline-item,.production-timeline-item,.workflow-activity-step) { padding-block: 8px !important; }
+  html[data-theme] body .crm-wrapper :is(.lead-hero-badges,.lead-detail-badges,.opp-hero-badges,.production-hero-meta,.production-hero-badges,.customer-hero-meta,.customer-hero-badges) { margin-top: 6px !important; gap: 5px !important; }
+  html[data-theme] body .crm-wrapper :is(.production-hero-actions,.customer-hero-actions,.opp-action-bar) { position: static; max-height: none; width: auto; padding: 5px !important; }
+  html[data-theme] body .crm-wrapper :is(.production-hero-main,.customer-hero-main) { gap: 8px !important; }
+  /* New references keep their 76px thumbnails and their full-size accessible dialog. */
+  html[data-theme] body .crm-wrapper .p10c2-references :is(details,.p10c2-file-card) { padding: 8px 10px !important; margin-block: 6px; }
+  html[data-theme] body .crm-wrapper .p10c2-references .p10c2-picker { margin: 0; }
+  html[data-theme] body .crm-wrapper .p10c2-references summary { min-height: 28px; padding-block: 4px; font-size: 13px !important; font-weight: 500; }
+  html[data-theme] body .crm-wrapper .p10c2-references details[open]>summary { margin-bottom: 5px; }
+  html[data-theme] body .crm-wrapper .p10c2-file-heading { gap: 8px; }
+  html[data-theme] body .crm-wrapper .p10c2-actions { margin-block: 6px; }
+  /* One collaboration rail, keeping theme surfaces/borders and every existing action. */
+  html[data-theme] body .crm-wrapper .m10-collab-layout {
+    grid-template-columns: minmax(0,7fr) minmax(0,3fr); gap: 8px; align-items: start;
+  }
+  html[data-theme] body .crm-wrapper .m10-record-main { min-width: 0; container-type: inline-size; }
+  html[data-theme] body .crm-wrapper .m10-collaboration {
+    min-width: 0; padding: 10px; top: calc(var(--compact-header-offset,80px) + 8px);
+    max-height: calc(100dvh - var(--compact-header-offset,80px) - 16px);
+    overflow-y: auto; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  }
+  html[data-theme] body .crm-wrapper .m10-collaboration :is(h2,h3,summary) { font-size: 15px !important; font-weight: 600; }
+  html[data-theme] body .crm-wrapper .m10-collaboration .m10-body { margin-top: 6px; }
+  html[data-theme] body .crm-wrapper .m10-collaboration .m10-tabs { gap: 5px; margin: 6px 0; }
+  html[data-theme] body .crm-wrapper .m10-collaboration .m10-note { padding: 8px 0; }
+  html[data-theme] body .crm-wrapper .m10-collaboration .m10-empty { padding: 8px; margin-block: 6px; }
+  html[data-theme] body .crm-wrapper .m10-collaboration label { margin-top: 5px; }
+  html[data-theme] body .crm-wrapper .m10-collaboration textarea { min-height: 60px !important; }
+  html[data-theme] body .crm-wrapper .m10-collaboration :is(input,select,textarea) { width: 100%; min-width: 0; }
+  html[data-theme] body .crm-wrapper .m10-collaboration input:is([type="checkbox"],[type="radio"]) { width: auto; }
+  html[data-theme] body .crm-wrapper .m10-collaboration .m10-actions { margin-block: 5px; }
+  /* Navigation identity stays horizontal in Luxury/Professional and a sidebar in Corporate. */
+  html[data-theme] body .crm-topbar { padding: 7px 10px !important; gap: 6px !important; }
+  html[data-theme] body .crm-topbar :is(.crm-nav-item,.crm-quick-action,.crm-username,.step6-theme-selector,.step4-view-selector label) { font-size: 12px !important; }
+  html[data-theme] body .crm-topbar .crm-nav-item { min-height: 30px !important; padding: 5px 8px !important; font-weight: 500; }
+  html[data-theme] body .crm-topbar .crm-nav-item strong { font-weight: 600; }
+  html[data-theme] body .crm-topbar :is(input,select,button) { min-height: 30px !important; padding: 4px 7px !important; font-size: 12px !important; }
+  html[data-theme] body :is(.step4-view-selector,.step6-theme-selector) { gap: 5px; }
+  html[data-theme] body .crm-topbar .step4-view-selector { padding: 3px !important; }
+  html[data-theme] body :is(.crm-quickbar,.crm-record-tools,.crm-filter-tools) { gap: 6px; padding: 5px 8px; }
+  html[data-theme] body .crm-quick-action { min-height: 30px; padding: 5px 8px !important; font-size: 12px !important; }
+  html[data-theme] body :is(.crm-main-nav,.crm-quickbar) { gap: 5px; }
+  html[data-theme] body :is(.crm-dd-item,.dropdown-item,.crm-notification-item) { font-size: 13px !important; padding-block: 7px; }
+}
+
+@media screen and (min-width:1100px) {
+  html[data-theme="corporate"] body { padding-left: 220px !important; }
+  html[data-theme="corporate"] body .crm-topbar { width: 220px !important; max-width: 220px !important; padding: 12px !important; gap: 8px !important; }
+  html[data-theme="corporate"] body .crm-topbar .m10-brand { padding: 4px 6px 10px; }
+  html[data-theme="corporate"] body .crm-topbar #step4-module-nav { gap: 5px !important; }
+  html[data-theme="corporate"] body .crm-topbar .crm-userbox { gap: 8px; }
+  html[data-theme="corporate"] body .crm-topbar .crm-dropdown-menu { left: 220px !important; }
+  html[data-theme="corporate"] body .crm-topbar .crm-submenu-panel { left: 620px !important; }
+  html[data-theme="corporate"] body .crm-wrapper .m10-collaboration { --compact-header-offset: 0px; }
+}
+
+/* Internal detail columns respond to their actual 70% parent, not full viewport width. */
+@container (max-width: 820px) {
+  html[data-theme] body .crm-wrapper .m10-record-main :is(.opp-workspace-grid,.production-detail-grid,.customer-detail-grid,.lead-density-layout) { grid-template-columns: minmax(0,1fr) !important; }
+  html[data-theme] body .crm-wrapper .m10-record-main :is(.opp-side-column,.production-side-column,.customer-side-column,.lead-density-side) { position: static !important; max-height: none !important; overflow: visible !important; }
+  html[data-theme] body .crm-wrapper .m10-record-main :is(.opp-detail-hero,.lead-detail-hero) { grid-template-columns: minmax(0,1fr) !important; }
+  html[data-theme] body .crm-wrapper .m10-record-main :is(.production-detail-hero,.customer-detail-hero) { flex-wrap: wrap; }
+  html[data-theme] body .crm-wrapper .m10-record-main :is(.production-hero-actions,.customer-hero-actions,.opp-action-bar) { justify-content: flex-start; }
+  html[data-theme] body .crm-wrapper .m10-record-main :is(.summary-grid,.opp-snapshot-grid,.production-snapshot-grid,.customer-summary-grid) { grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)) !important; }
+}
+
+@media screen and (max-width:1099px) {
+  html[data-theme] body .crm-wrapper .m10-collab-layout { grid-template-columns: minmax(0,1fr); }
+  html[data-theme] body .crm-wrapper .m10-collaboration { position: static; max-height: none; overflow: visible; }
+}
+
+@media screen and (max-width:760px), screen and (pointer:coarse) {
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(button:not(.btn-close),.btn,.button,.action-btn,.wa-btn,.fc-btn,.opp-btn,.lead-btn,.production-btn,.production-doc-link,.customer-btn,.step4-button,.crm-btn,.btn-main,.btn-ghost,.page-chip,.sort-btn,.tab,.crm-record-tool-button,.lead-quick-view>summary) {
+    min-height: 44px !important; padding: 8px 10px !important; font-size: 13px !important;
+  }
+  html[data-theme] body :is(.crm-wrapper,.crm-standalone) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),select,textarea) { min-height: 44px !important; font-size: 16px !important; }
+  html[data-theme] body .crm-topbar :is(.crm-nav-item,.crm-quick-action,button,input,select) { min-height: 44px !important; }
+  html[data-theme] body .crm-topbar :is(input,select) { font-size: 16px !important; }
+  html[data-theme] body .crm-wrapper .p10c2-references summary,
+  html[data-theme] body .crm-wrapper .p10c2-picker [data-reference-options] label { min-height: 44px; }
+  html[data-theme] body .crm-wrapper .m10-collaboration :is(summary,.m10-tabs>a) { min-height: 44px; display: inline-flex; align-items: center; }
+}
+
+@media screen and (max-width:600px) {
+  html[data-theme] body .crm-wrapper { padding: 8px 10px 24px !important; }
+  html[data-theme] body .crm-wrapper :is(h1,.page-title,.lead-title,.opp-title,.fc-title) { font-size: 22px !important; }
+  html[data-theme] body .crm-wrapper :is(.m10-grid,.m10-grid.two,.p10c2-fields,.p10c2-file-grid) { grid-template-columns: minmax(0,1fr); }
+}
+
+@media screen {
+ html[data-theme] body .crm-wrapper .m10-compose-actions { display:flex; flex-wrap:wrap; align-items:end; gap:6px; }
+ html[data-theme] body .crm-wrapper .m10-compose-actions>label { flex:1 1 180px; min-width:0; }
+ html[data-theme] body .crm-wrapper .m10-compose-actions>button { flex:0 0 auto; }
+ html[data-theme] body .crm-wrapper .m10-note-options { margin:6px 0; }
+ html[data-theme] body .crm-wrapper .m10-note-thumbnail { max-width:100%; width:76px; height:76px; object-fit:contain; }
+ html[data-theme] body .crm-wrapper .m10-note { overflow-wrap:anywhere; }
+ html[data-theme] body .crm-wrapper .m10-note blockquote { margin:6px 0; padding:6px 8px; border-left:2px solid var(--theme-border); }
+ html[data-theme] body .crm-wrapper .m10-collaboration details>summary small { font-size:12px!important; font-weight:400!important; }
+}
+
+@media screen {
+ html[data-theme] body .crm-wrapper .m10-collaboration .m10-tabs { display:flex; flex-wrap:wrap; gap:6px 10px; }
+ html[data-theme] body .crm-wrapper .m10-collaboration .crm-chatter-identity { display:flex; align-items:center; gap:6px; }
+ html[data-theme] body .crm-wrapper .m10-collaboration .crm-chatter-avatar { width:26px; height:26px; flex:0 0 26px; object-fit:cover; }
+ html[data-theme] body .crm-wrapper .m10-collaboration .crm-chatter-person>span { margin-left:6px; }
+ html[data-theme] body .crm-wrapper .m10-collaboration .crm-chatter-person small { display:block; }
+ html[data-theme] body .crm-wrapper .production-daily-panel .production-action-grid>article { min-height:0!important; padding:8px!important; }
+ html[data-theme] body .crm-wrapper :is(.production-stage-timeline,.production-control-tracker) { grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr))!important; gap:6px; }
+ html[data-theme] body .crm-wrapper :is(.production-stage-node,.production-control-stage) { min-height:0; padding:8px; }
+ html[data-theme] body .crm-wrapper .production-stage-node { overflow-wrap:normal; }
+ html[data-theme] body .crm-wrapper :is(.production-snapshot-card>span,.production-action-grid article>span,.production-stat>span) { text-transform:none; font-size:12px!important; font-weight:500!important; }
+}
+@container (max-width:1100px) {
+ html[data-theme] body .crm-wrapper .m10-record-main .production-detail-grid { grid-template-columns:minmax(0,1fr)!important; }
+ html[data-theme] body .crm-wrapper .m10-record-main .production-side-column { position:static!important; max-height:none!important; overflow:visible!important; }
+}
+
+/* Older detail styles set full-width buttons and uppercase micro-labels.
+   Override those presentation rules without changing their forms or actions. */
+@media screen {
+ html[data-theme] body .crm-wrapper .crm-modern-bridge :is(.opp-action-bar,.customer-hero-actions,.top-links) { display:flex!important; flex-flow:row wrap!important; align-items:center; justify-content:flex-start; max-width:100%; position:static!important; box-shadow:none!important; background:transparent!important; }
+ html[data-theme] body .crm-wrapper .crm-modern-bridge :is(.opp-action-bar,.customer-hero-actions,.top-links)>:is(a,button,form),
+ html[data-theme] body .crm-wrapper .crm-modern-bridge :is(.opp-action-bar,.customer-hero-actions,.top-links)>form>button { width:auto!important; flex:0 1 auto; }
+ html[data-theme] body .crm-wrapper .crm-modern-bridge :is(.opp-btn,.customer-btn,.action-btn,.wa-btn),
+ html[data-theme] body .crm-wrapper .crm-modern-bridge :is(.top-links,.customer-hero-actions,.opp-action-bar,.opp-panel-actions,.opp-row-actions,.ship-actions) :is(a,button),
+ html[data-theme] body .crm-wrapper .lead-detail-page .lead-density-actions-panel .top-links .action-btn { min-height:30px!important; padding:5px 9px!important; font-size:12px!important; font-weight:500!important; line-height:1.35!important; box-shadow:none!important; }
+ html[data-theme] body .crm-wrapper .crm-modern-bridge :is(.opp-snapshot-card,.opp-info-grid,.opp-costing-grid,.opp-readiness-grid,.opp-full-field,.customer-info-grid,.customer-summary-card,.workflow-order-summary-cell) :is(span,small),
+ html[data-theme] body .crm-wrapper .crm-modern-bridge label>span { text-transform:none!important; letter-spacing:normal!important; font-size:12px!important; font-weight:500!important; }
+ html[data-theme] body .crm-wrapper .workflow-quick-nav { display:flex; flex-wrap:wrap; gap:6px; background:var(--theme-soft)!important; box-shadow:none!important; }
+ html[data-theme] body .crm-wrapper .workflow-quick-nav a { min-height:30px!important; padding:5px 8px!important; font-size:12px!important; font-weight:500!important; }
+}
+@media screen and (max-width:760px), screen and (pointer:coarse) {
+ html[data-theme] body .crm-wrapper .crm-modern-bridge :is(.opp-btn,.customer-btn,.action-btn,.wa-btn),
+ html[data-theme] body .crm-wrapper .crm-modern-bridge :is(.top-links,.customer-hero-actions,.opp-action-bar,.opp-panel-actions,.opp-row-actions,.ship-actions) :is(a,button),
+ html[data-theme] body .crm-wrapper .lead-detail-page .lead-density-actions-panel .top-links .action-btn,
+ html[data-theme] body .crm-wrapper .workflow-quick-nav a { min-height:44px!important; padding:8px 10px!important; font-size:13px!important; }
+}
+@media screen {
+ html[data-theme] body .crm-wrapper .m10-collaboration .crm-chatter-person small b { color:var(--theme-text)!important; background:var(--theme-soft); border-radius:4px; padding:1px 4px; font-weight:600; }
+}

@@ -22,7 +22,8 @@ def collaboration_panel(request,kind,pk):
     record=target_record(request.user,kind,pk)
     if request.method=='POST' and (Path(settings.BASE_DIR)/'.modernization-release-hold').exists():
         return HttpResponse('Collaboration updates are temporarily paused while release verification finishes. Your draft has not been submitted; please retry shortly.',status=503)
-    qs=comments_for(request.user,kind,record)
+    # Read the existing shared history without broadening any write target.
+    qs=comments_for(request.user,kind,record,shared=request.method=='GET')
     try:
         if request.method=='POST':
             if not can_write(request.user):raise PermissionDenied
@@ -78,5 +79,15 @@ def collaboration_panel(request,kind,pk):
                 note.reply_to=None
             note.file_label=Path(note.attachment.name).name if note.attachment else ''
             note.preview_image=Path(note.file_label).suffix.lower() in ('.jpg','.jpeg','.png','.webp')
-        return render(request,'crm/modernization/_collaboration.html',{'kind':kind,'record':record,'notes':notes,'next_page':page+1 if more else None,'page':page,'filter':filter_name,'category':category,'categories':[x for x in CATEGORIES if x!='finance' or can_view_sensitive_financials(request.user)],'can_write':can_write(request.user),'financial_sides':sorted(accessible_financial_sides(request.user)) if can_view_sensitive_financials(request.user) else [],'submission_token':uuid.uuid4()})
+            note.source_kind=next((source for source in ('production','opportunity','lead','customer','quotation','quick_quotation') if getattr(note,source+'_id')),kind)
+            source_id=getattr(note,note.source_kind+'_id') or record.pk
+            note.reply_url=reverse('collaboration_panel',args=[note.source_kind,source_id])
+            note.source_label={'quick_quotation':'Quick Quotation'}.get(note.source_kind,note.source_kind.title())
+            routes={'lead':'lead_detail','opportunity':'opportunity_detail','production':'production_detail','customer':'customer_detail','quotation':'cost_sheet_detail','quick_quotation':'quick_costing_detail'}
+            note.source_url=reverse(routes[note.source_kind],args=[source_id])
+        legacy_routes={'lead':'lead_detail','opportunity':'opportunity_detail','production':'production_detail'}
+        legacy_url=reverse(legacy_routes[kind],args=[record.pk]) if kind in legacy_routes else ''
+        if kind=='opportunity' and not record.lead_id:
+            legacy_url=''  # The original opportunity note handler requires a linked lead.
+        return render(request,'crm/modernization/_collaboration.html',{'kind':kind,'record':record,'notes':notes,'next_page':page+1 if more else None,'previous_page':page-1 if page>1 else None,'page':page,'filter':filter_name,'category':category,'categories':[x for x in CATEGORIES if x!='finance' or can_view_sensitive_financials(request.user)],'can_write':can_write(request.user),'financial_sides':sorted(accessible_financial_sides(request.user)) if can_view_sensitive_financials(request.user) else [],'submission_token':uuid.uuid4(),'legacy_note_url':legacy_url,'collaboration_url':reverse('collaboration_panel',args=[kind,record.pk])})
     except ValidationError as exc:return HttpResponseBadRequest('; '.join(exc.messages))

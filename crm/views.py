@@ -4112,6 +4112,9 @@ def opportunity_detail(request, pk):
         Q(pk=OuterRef("_display_root")) | Q(revision_root_id=OuterRef("_display_root"))
     ).order_by("-revision_number", "-created_at", "-pk")
     invoice_rows = with_invoice_payment_summary_states(invoice_queryset_for_opportunity(parent).select_related(None).select_related("customer", "quick_costing", "costing_header__smv", "order")).annotate(
+        _display_invoice_access=Exists(scope_invoices_for_user(
+            Invoice.objects.filter(pk=OuterRef("pk")), request.user
+        )),
         _display_costing_lines=display_rows_subquery(CostingLineItem.objects.filter(costing_id=OuterRef("costing_header_id")).order_by("pk")),
         _display_root=Coalesce("quick_costing__revision_root_id", "quick_costing_id"),
         _display_latest_revision=Subquery(revision_rows.values("pk")[:1]),
@@ -4639,6 +4642,12 @@ def opportunity_detail(request, pk):
     )
     readiness_source = production_readiness_context.get("source")
     readiness_invoice = production_readiness_context.get("invoice")
+    def can_access_readiness_invoice():
+        # GET rows already carry the exact invoice scope for this request's user.
+        if read_panels and hasattr(readiness_invoice, "_display_invoice_access"):
+            return bool(readiness_invoice._display_invoice_access)
+        return can_access_invoice(request.user, readiness_invoice)
+
     if readiness_invoice:
         production_readiness_context["payment_status"] = invoice_payment_summary(readiness_invoice)["payment_status"]
     can_approve_production_costing = can_approve_costing(request.user)
@@ -4650,7 +4659,7 @@ def opportunity_detail(request, pk):
     can_record_production_payment = bool(
         readiness_invoice
         and can_submit_finance_operation(request.user, "CUSTOMER_PAYMENT")
-        and can_access_invoice(request.user, readiness_invoice)
+        and can_access_readiness_invoice()
     )
     from .views_invoice import (
         _can_access_invoice_source, _quotation_invoice_region,
@@ -4664,7 +4673,7 @@ def opportunity_detail(request, pk):
         can_record_production_payment
         or invoice_manager and readiness_invoice.invoice_region in accessible_financial_sides(request.user)
         or can_view_invoice_from_approved_quotation(request.user, readiness_invoice)
-        and can_access_invoice(request.user, readiness_invoice)
+        and can_access_readiness_invoice()
     ):
         invoice_action_url = reverse("invoice_view", args=[readiness_invoice.pk])
         invoice_action_label = "Open invoice"

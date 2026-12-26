@@ -578,6 +578,7 @@
   </style>
   <link rel="stylesheet" href="{% static 'crm/themes.css' %}?v=leads-actions-20261226">
   <link rel="stylesheet" href="{% static 'crm/modernization.css' %}?v=10c1-1">
+  <link rel="stylesheet" href="{% static 'crm/compact_layout.css' %}?v=10c2-compact-1">
 </head>
 
 <body>
@@ -951,13 +952,20 @@
     {% if not restricted_production_access %}{% if m10_kind == 'lead' or m10_kind == 'opportunity' or m10_kind == 'production' or m10_kind == 'customer' or m10_kind == 'quotation' or m10_kind == 'quick_quotation' %}<div class="m10-collab-layout"><div class="m10-record-main">{% endif %}{% endif %}
     {% block content %}{% endblock %}
     {% if not restricted_production_access %}{% if m10_kind == 'lead' or m10_kind == 'opportunity' or m10_kind == 'production' or m10_kind == 'customer' or m10_kind == 'quotation' or m10_kind == 'quick_quotation' %}
-    </div><aside class="m10-collaboration" aria-label="Activity and Files"><p class="m10-kicker">CONNECTED WORK</p><h2>Activity &amp; Files</h2><p>Internal notes, replies and documents for this record.</p><details data-m10-url="{% url 'collaboration_panel' m10_kind m10_id %}"><summary>Open activity &amp; files</summary><div class="m10-body" aria-live="polite">Open to load permitted records.</div></details></aside></div>{% endif %}{% endif %}
+    </div><aside class="m10-collaboration" id="lead-notes" aria-label="Activity and Files">
+      <h2>Activity &amp; Files</h2>
+      <p>Shared notes and permitted documents for this record.</p>
+      <details open data-m10-url="{% url 'collaboration_panel' m10_kind m10_id %}">
+        <summary>Chatter Feed{% if m10_kind == 'lead' or m10_kind == 'opportunity' or m10_kind == 'production' %} <small>(Lead + Opportunities + Production)</small>{% endif %}</summary>
+        <div class="m10-body" aria-live="polite"><p role="status">Loading permitted notes and files…</p></div>
+      </details>
+    </aside></div>{% endif %}{% endif %}
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
 
-  <script defer src="{% static 'crm/modernization.js' %}?v=10c1-1"></script>
+  <script defer src="{% static 'crm/modernization.js' %}?v=10c2-compact-1"></script>
   <script defer src="{% static 'crm/theme_components.js' %}?v=step10c-1"></script>
   <script defer src="{% static 'crm/operations_search.js' %}"></script>
   <script defer src="{% static 'crm/dashboard_views.js' %}?v=step4-2"></script>

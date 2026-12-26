@@ -906,64 +906,6 @@
     {% endif %}
   </div>
 
-  <div class="section lead-notes-section" id="lead-notes">
-    <h2 class="section-title">Chatter feed (Lead + Opportunities + Production)</h2>
-
-    <form method="post" style="margin-bottom: 10px;" enctype="multipart/form-data">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="add_comment">
-      <label>Add internal note</label>
-      <textarea name="comment_text" data-mention-input data-mention-url="{% url 'mention_suggestions' %}"></textarea>
-      <div style="margin-top:6px;">
-        <label style="font-size:11px; color:#9ca3af;">Attachment (optional)</label>
-        <input type="file" name="attachment">
-      </div>
-      <button type="submit" style="margin-top:6px;">Add note</button>
-    </form>
-
-    {% if comments %}
-      {% for c in comments %}
-        <div class="comment {% if c.pinned %}pinned{% endif %}">
-          <div class="comment-meta">
-            {% include "crm/includes/chatter_identity.html" with c=c %}
-            {% if c.production %} • Production{% elif c.opportunity %} • Opportunity{% else %} • Lead{% endif %}
-            {% if c.is_ai %} (AI){% endif %}
-          </div>
-          <div>{{ c.content|highlight_mentions|linebreaksbr }}</div>
-          {% if c.attachment %}
-            <div class="small" style="margin-top:6px;">
-              {% with c.attachment.name|cut:"chatter_attachments/" as attachment_name %}
-                <a href="{{ c.attachment.url }}" target="_blank" rel="noopener">
-                  {{ attachment_name|default:"Attachment" }}
-                </a>
-              {% endwith %}
-            </div>
-          {% endif %}
-          <div class="small" style="margin-top:4px;">
-            {% if c.production %}
-              <a href="{% url 'production_detail' c.production.pk %}">Open production</a>
-            {% elif c.opportunity %}
-              <a href="{% url 'opportunity_detail' c.opportunity.pk %}">Open opportunity</a>
-            {% elif c.lead %}
-              <a href="{% url 'lead_detail' c.lead.pk %}">Open lead</a>
-            {% endif %}
-          </div>
-
-          <form method="post" style="margin-top: 4px;">
-            {% csrf_token %}
-            <input type="hidden" name="action" value="toggle_pin_comment">
-            <input type="hidden" name="comment_id" value="{{ c.id }}">
-            <button type="submit" class="button-ghost">
-              {% if c.pinned %}Unpin{% else %}Pin{% endif %}
-            </button>
-          </form>
-        </div>
-      {% endfor %}
-    {% else %}
-      <p class="small">No notes yet.</p>
-    {% endif %}
-  </div>
-
   {% if potential_duplicates %}
     <div class="section lead-admin-section">
       <h2 class="section-title">Possible duplicates</h2>
