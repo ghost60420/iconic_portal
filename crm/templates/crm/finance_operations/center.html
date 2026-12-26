@@ -3,6 +3,7 @@
 <main class="fc-shell step3-finance" id="step3-financial-center">
   {% include "crm/finance_operations/_styles.html" %}{% include "crm/finance_operations/_center_styles.html" %}
   <header class="ops-toolbar step3-heading"><div><p class="step3-eyebrow">{% if country_name %}{{ country_name }} · {% endif %}Daily finance</p><h1>Financial Center</h1><p class="ops-form-note">Choose an action, record the details, then follow the existing Finance approval process.</p></div><a class="fc-btn" href="{% url 'finance_today_activity' %}{% if locked_side %}?side={{ locked_side }}{% endif %}"><i data-lucide="history"></i>View activity</a></header>
+{% include "crm/modernization/_finance_sections.html" %}
   {% if can_bd_overview %}<p><a class="fc-btn" href="{% url 'finance_operations_center' %}?side=BD">Bangladesh financial overview</a></p>{% endif %}
   {% for message in messages %}<div class="fc-alert {% if message.tags == 'error' %}bad{% else %}good{% endif %}">{{ message }}</div>{% endfor %}
   <section class="step3-actions" aria-label="Financial actions">

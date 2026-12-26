@@ -577,11 +577,13 @@
     }
   </style>
   <link rel="stylesheet" href="{% static 'crm/themes.css' %}?v=step10c-1">
+  <link rel="stylesheet" href="{% static 'crm/modernization.css' %}?v=10c1-1">
 </head>
 
 <body>
   {% if restricted_production_access %}
     <div class="crm-topbar">
+      <div class="m10-brand"><strong>ICONIC</strong><small>BUSINESS MANAGEMENT</small></div>
       <nav class="crm-main-nav" aria-label="Production navigation">
         <a href="{% url 'production_list' %}" class="crm-nav-item primary"><strong>Assigned Production</strong></a>
       </nav>
@@ -672,6 +674,7 @@
 
     {% with current_url=request.resolver_match.url_name can_leads=request.user|can_access:"can_leads" can_opps=request.user|can_access:"can_opportunities" can_customers=request.user|can_access:"can_customers" can_costing=request.user|can_access:"can_costing" can_internal=request.user|can_access:"can_view_internal_costing" can_production=request.user|can_access:"can_production" can_shipping=request.user|can_access:"can_shipping" can_inventory=request.user|can_access:"can_inventory" can_calendar=request.user|can_access:"can_calendar" can_ai_tools=request.user|can_access:"can_ai" can_marketing_tools=request.user|can_access:"can_marketing" can_whatsapp_tools=request.user|can_access:"can_whatsapp" can_ceo_tools=request.user|can_access:"can_view_ceo_tools" can_acc_ca=request.user|can_access:"can_accounting_ca" can_acc_bd=request.user|can_access:"can_accounting_bd" %}
     <div class="crm-topbar">
+      <div class="m10-brand"><strong>ICONIC</strong><small>BUSINESS MANAGEMENT</small></div>
 
       {% crm_view_selector as view_selector %}
       {% if view_selector.crm_views %}
@@ -943,11 +946,18 @@
       </div>
     {% endif %}
 
+    {% firstof modern_collaboration_kind crm_current_record.type_key as m10_kind %}
+    {% firstof modern_collaboration_id crm_current_record.object_id as m10_id %}
+    {% if not restricted_production_access %}{% if m10_kind == 'lead' or m10_kind == 'opportunity' or m10_kind == 'production' or m10_kind == 'customer' or m10_kind == 'quotation' or m10_kind == 'quick_quotation' %}<div class="m10-collab-layout"><div class="m10-record-main">{% endif %}{% endif %}
     {% block content %}{% endblock %}
+    {% if not restricted_production_access %}{% if m10_kind == 'lead' or m10_kind == 'opportunity' or m10_kind == 'production' or m10_kind == 'customer' or m10_kind == 'quotation' or m10_kind == 'quick_quotation' %}
+    </div><aside class="m10-collaboration" aria-label="Activity and Files"><p class="m10-kicker">CONNECTED WORK</p><h2>Activity &amp; Files</h2><p>Internal notes, replies and documents for this record.</p><details data-m10-url="{% url 'collaboration_panel' m10_kind m10_id %}"><summary>Open activity &amp; files</summary><div class="m10-body" aria-live="polite">Open to load permitted records.</div></details></aside></div>{% endif %}{% endif %}
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 
+
+  <script defer src="{% static 'crm/modernization.js' %}?v=10c1-1"></script>
   <script defer src="{% static 'crm/theme_components.js' %}?v=step10c-1"></script>
   <script defer src="{% static 'crm/operations_search.js' %}"></script>
   <script defer src="{% static 'crm/dashboard_views.js' %}?v=step4-2"></script>

@@ -281,7 +281,10 @@ def _common(request, **context):
             ).count()
     else:
         pending_approval_count = 0
+    from crm.services.management_workspace import finance_allowed
     context.update(
+        modern_finance_allowed=finance_allowed(request.user),
+        modern_bd_allowed='BD' in accessible_financial_sides(request.user),
         financial_core_writes_enabled=bool(getattr(settings, "FINANCIAL_CORE_WRITES_ENABLED", False)),
         financial_core_reporting_active=bool(getattr(settings, "FINANCIAL_CORE_REPORTING_ACTIVE", False)),
         can_view_full_posting=can_view_full_posting_preview(request.user),
@@ -455,6 +458,9 @@ def finance_operations_center(request):
     from django.db.models import F, Sum
     from crm.services.financial_permissions import can_view_financial_core, scope_bank_accounts_for_user
 
+    if request.GET.get('modern_panel'):
+        from crm.views_management_workspace import management_panel
+        return management_panel(request)
     if request.GET.get("setup") == "opening":
         from crm.views_financial_core import opening_balance_setup_context_view
         return opening_balance_setup_context_view(request)

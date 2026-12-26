@@ -661,6 +661,16 @@ def visible_notifications(user):
             | Q(record_content_type__app_label="crm", record_content_type__model="opportunity", record_object_id__in=scoped_opportunities)
             | Q(record_content_type__app_label="crm", record_content_type__model="costingheader", record_object_id__in=scoped_costings)
         )
+    # Recheck current record access on every read, including assignment changes.
+    # Subqueries add no per-notification lookups or cold ContentType queries.
+    from crm.services.operations_permissions import scope_production_orders
+    from crm.services.chatter_permissions import visible_chatter_comments
+    for model, allowed in (
+        ('productionorder', scope_production_orders(ProductionOrder.objects.all(),user).values('pk') if can_access_operations_module(user,'production') else ProductionOrder.objects.none().values('pk')),
+        ('leadcomment', visible_chatter_comments(user).values('pk')),
+    ):
+        target=Q(record_content_type__app_label='crm',record_content_type__model=model)
+        queryset=queryset.filter(~target|Q(record_object_id__in=allowed))
     return queryset
 
 

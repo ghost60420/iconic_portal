@@ -63,6 +63,10 @@ def _record_context(comment):
             "label": record.lead_id or record.account_brand or f"Lead {record.pk}",
             "url": reverse("lead_detail", args=[record.pk]),
         }
+    for field, module, route in (("customer", "customers", "customer_detail"), ("quotation", "quotations", "cost_sheet_detail"), ("quick_quotation", "quotations", "quick_costing_detail")):
+        if getattr(comment, field + "_id", None):
+            record = getattr(comment, field)
+            return {"record": record, "module": module, "rule_type": "general" if field == "customer" else "lifecycle", "label": str(record), "url": reverse(route, args=[record.pk])}
     return {
         "record": comment,
         "module": "general",
@@ -112,14 +116,16 @@ def notify_chatter_mentions(comment, actor):
         allowed = []
         for user in recipients:
             _prime_role_cache(user)
-            if can_receive_chatter_context(user, context["module"], context["record"]):
+            from crm.services.financial_permissions import can_view_sensitive_financials, accessible_financial_sides
+            if (comment.document_category != "finance" or (can_view_sensitive_financials(user) and comment.financial_side in accessible_financial_sides(user))) and can_receive_chatter_context(user, context["module"], context["record"]):
                 allowed.append(user)
         if not allowed:
             return 0
 
         actor_name = employee_display_name(actor)
         preview = " ".join((comment.content or "").split())[:180]
-        content_type = ContentType.objects.get_for_model(context["record"], for_concrete_model=False)
+        notification_record = comment if comment.document_category == 'finance' else context['record']
+        content_type = ContentType.objects.get_for_model(notification_record, for_concrete_model=False)
         rows = [
             AutomationNotification(
                 source_key=f"chatter-mention:{comment.pk}:user:{user.pk}",
@@ -129,7 +135,7 @@ def notify_chatter_mentions(comment, actor):
                 message=preview,
                 priority="normal",
                 record_content_type=content_type,
-                record_object_id=context["record"].pk,
+                record_object_id=notification_record.pk,
                 record_label=context["label"],
                 target_url=context["url"],
                 assigned_user=user,
@@ -143,6 +149,23 @@ def notify_chatter_mentions(comment, actor):
     except Exception:
         logger.exception("Chatter mention notification failed for comment %s", comment.pk)
         return 0
+
+
+def notify_chatter_reply(comment, actor):
+    """Reuse the notification inbox; one notice per reply, never an email."""
+    parent=comment.reply_to
+    if not parent or not parent.author_user_id or parent.author_user_id==actor.pk:return 0
+    recipient=parent.author_user
+    context=_record_context(comment)
+    from crm.services.chatter_permissions import visible_chatter_comments
+    if not can_receive_chatter_context(recipient,context['module'],context['record']) or not visible_chatter_comments(recipient).filter(pk=comment.pk).exists():return 0
+    if AutomationNotification.objects.filter(source_key=f'chatter-mention:{comment.pk}:user:{recipient.pk}').exists():return 0
+    _,created=AutomationNotification.objects.get_or_create(source_key=f'chatter-reply:{comment.pk}:user:{recipient.pk}',defaults={
+        'rule_type':context['rule_type'],'notification_type':'comment_added','title':f'{employee_display_name(actor)} replied on {context["label"]}',
+        'message':' '.join(comment.content.split())[:180],'record_content_type':ContentType.objects.get_for_model(comment),
+        'record_object_id':comment.pk,'record_label':context['label'],'target_url':context['url'],'assigned_user':recipient})
+    cache.delete(f'crm-header-unread:{recipient.pk}')
+    return int(created)
 
 
 def mention_suggestions(query):

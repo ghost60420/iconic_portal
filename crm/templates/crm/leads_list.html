@@ -613,7 +613,8 @@
       {% endif %}
 
       <div class="field">
-        <div class="label">Market</div>
+        <div class="field"><label for="m10-country-filter">Country</label><input class="input" id="m10-country-filter" name="country" value="{{ request.GET.country }}" placeholder="Country name"></div>
+<div class="label">Market</div>
         <select class="input" name="market">
           <option value="">All markets</option>
           {% for value,label in market_choices %}
@@ -749,7 +750,8 @@
     </form>
   </section>
 
-  <div class="table-shell">
+  {% include "crm/modernization/_sales_views.html" %}
+  <div class="table-shell" data-m10-sales-layout="list">
     <div class="table-head">
       <div class="table-title">
         Lead list

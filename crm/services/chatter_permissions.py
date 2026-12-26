@@ -5,6 +5,7 @@ from crm.services.operations_permissions import (
     can_access_operations_module,
     scope_sales_leads,
     scope_sales_opportunities,
+    scope_production_orders,
 )
 
 
@@ -17,7 +18,7 @@ def visible_chatter_opportunities(user):
 
 
 def visible_chatter_production(user):
-    return ProductionOrder.objects.select_related("lead", "opportunity", "opportunity__lead")
+    return scope_production_orders(ProductionOrder.objects.select_related("lead", "opportunity", "opportunity__lead"), user)
 
 
 def visible_chatter_comments(user):
@@ -34,7 +35,7 @@ def visible_chatter_comments(user):
         "author_user",
         "author_user__employee_profile",
     )
-    visibility = Q(lead__isnull=True, opportunity__isnull=True, production__isnull=True)
+    visibility = Q(lead__isnull=True, opportunity__isnull=True, production__isnull=True, customer__isnull=True, quotation__isnull=True, quick_quotation__isnull=True)
     if can_access_operations_module(user, "leads"):
         visibility |= Q(
             lead__in=visible_chatter_leads(user),
@@ -48,7 +49,15 @@ def visible_chatter_comments(user):
         )
     if can_access_operations_module(user, "production"):
         visibility |= Q(production__in=visible_chatter_production(user))
-    return queryset.filter(visibility).distinct()
+    from crm.services.collaboration import extended_comment_visibility
+    visibility |= extended_comment_visibility(user)
+    queryset = queryset.filter(visibility)
+    from crm.services.financial_permissions import can_view_sensitive_financials, accessible_financial_sides
+    if not can_view_sensitive_financials(user):
+        queryset = queryset.exclude(document_category="finance")
+    else:
+        queryset = queryset.filter(~Q(document_category="finance") | Q(financial_side__in=accessible_financial_sides(user)))
+    return queryset.distinct()
 
 
 def resolve_chatter_target(user, link_type, link_id):
@@ -86,11 +95,18 @@ def can_access_chatter_record(user, module, record):
     if not can_access_operations_module(user, module):
         return False
     if module == "production":
-        return True
+        return visible_chatter_production(user).filter(pk=record.pk).exists()
     if module == "leads":
         return visible_chatter_leads(user).filter(pk=record.pk).exists()
     if module == "opportunities":
         return visible_chatter_opportunities(user).filter(pk=record.pk).exists()
+    if module in {"customers", "quotations"}:
+        from crm.services.collaboration import target_record
+        kind = "customer" if module == "customers" else "quick_quotation" if record._meta.model_name == "quickcosting" else "quotation"
+        try:
+            return target_record(user, kind, record.pk) is not None
+        except Exception:
+            return False
     return False
 
 

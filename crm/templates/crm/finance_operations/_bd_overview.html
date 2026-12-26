@@ -3,6 +3,7 @@
   {% include "crm/finance_operations/_styles.html" %}{% include "crm/finance_operations/_center_styles.html" %}
   <link rel="stylesheet" href="{% static 'crm/bangladesh_center.css' %}?v=step6-1">
   <header class="ops-toolbar step3-heading"><div><p class="step3-eyebrow">Bangladesh · Financial Center</p><h1>Factory finances, clearly</h1><p class="ops-form-note">Review local income, recorded costs and Canada funding separately. Use the existing workflows below for daily entries.</p></div><a class="fc-btn" href="{% url 'finance_operations_center' %}">Financial Center</a></header>
+{% include "crm/modernization/_finance_sections.html" %}
   <div class="fc-alert" role="note"><strong>Recorded figures · reconciliation incomplete.</strong> These management summaries exclude transfer principal on both legs and reversals; actual transfer fees remain separate expenses. They are not a confirmed full factory balance or profit. Formal ledger reports retain historical classifications pending approved correction. Legacy entries and payroll are shown separately below. Unverified bank tracking, opening balances and intercompany posting remain inactive.</div>
   <form method="get" class="step6-bd-filters" aria-label="Bangladesh reporting filters">
     <input type="hidden" name="side" value="BD">

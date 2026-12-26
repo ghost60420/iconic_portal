@@ -136,12 +136,12 @@ class RestrictedProductionFileTests(TestCase):
         self.assert_download(path)
         self.client.force_login(self.admin)
         self.assert_download(path)
-        # General, unlinked media keeps the existing public behavior.
+        # Internal Chatter files now require authentication even without a record link.
         public = "chatter_attachments/general.png"
         self.write(public)
         LeadComment.objects.create(content="General attachment", attachment=public)
         self.client.logout()
-        self.assert_download(public)
+        self.assertEqual(self.get_file(public).status_code, 302)
 
     def test_assigned_style_progress_and_explicit_reference_images_work(self):
         photo_path = "production_progress/assigned.png"

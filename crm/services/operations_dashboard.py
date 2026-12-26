@@ -451,3 +451,24 @@ def classic_widget_context(user, widget, params):
             model = FavoriteRecord if section == "favorites" else RecentlyViewedRecord
             context["personal_records"] = visible_personal_records(user, model.objects.filter(user=user), limit=10, batch=True)
     return context
+
+
+def workspace_task_rows(user, *, completed=False):
+    """One bounded UNION over existing task tables; ownership rules are shared."""
+    from crm.models import LeadTask,OpportunityTask,Opportunity
+    from crm.services.employee_identity import employee_owner_values
+    from crm.services.operations_permissions import scope_sales_opportunities
+    from crm.templatetags.crm_groups import can_access
+    from django.db.models import F,Value,CharField
+    owner=Q(pk__in=[])
+    for value in employee_owner_values(user):owner|=Q(assigned_to__iexact=value)
+    queries=[]
+    for model,module,field,scope in ((LeadTask,'can_leads','lead',scope_sales_leads(Lead.objects.all(),user)),
+                                    (OpportunityTask,'can_opportunities','opportunity',scope_sales_opportunities(Opportunity.objects.all(),user))):
+        if not can_access(user,module):continue
+        qs=model.objects.filter(owner,**{field+'__in':scope})
+        qs=qs.filter(status='Done') if completed else qs.exclude(status='Done')
+        queries.append(qs.order_by().annotate(task_title=F('title'),task_date=F('due_date'),record_id=F(field+'_id'),record_kind=Value(field,output_field=CharField())).values('pk','task_title','task_date','record_id','record_kind'))
+    if not queries:return []
+    query=queries[0] if len(queries)==1 else queries[0].union(*queries[1:])
+    return [dict(title=row['task_title'],date=row['task_date'],url=reverse(row['record_kind']+'_detail',args=[row['record_id']])) for row in query.order_by('task_date','pk')[:20]]

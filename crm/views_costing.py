@@ -1758,6 +1758,7 @@ def quick_costing_detail(request, pk):
         ),
         **workflow_visibility,
     }
+    context.update(modern_collaboration_kind="quick_quotation", modern_collaboration_id=quick_costing.pk)
     return render(request, "crm/costing/quick_costing_detail.html", context)
 
 

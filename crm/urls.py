@@ -503,3 +503,7 @@ if wa:
         path("whatsapp-api/web/ingest/", wa.wa_web_ingest, name="wa_web_ingest"),
         path("whatsapp-api/infobip/events/", wa_perm(wa.wa_infobip_events), name="wa_infobip_events"),
     ]
+
+# Embedded fragment, justified in docs/modernization/IMPLEMENTATION_PLAN.md.
+from . import views_collaboration
+urlpatterns += [path("collaboration/<str:kind>/<int:pk>/", views_collaboration.collaboration_panel, name="collaboration_panel")]

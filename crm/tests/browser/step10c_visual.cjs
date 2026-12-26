@@ -24,7 +24,7 @@ const keys=process.env.UI_PAGES?.split(',')||Object.keys(fixture.routes),results
     assert.deepEqual(info.contrast,[],'Rendered text contrast');assert.deepEqual(info.small,[],'Text smaller than 12px');assert.deepEqual(info.gradients,[],'Text over unresolved gradient');
     if(['leads','ceo','daily','classic','finance','bangladesh','production','opening','lead-form','admin'].includes(key)&&[1440,390].includes(width)){
      const file=`after-${theme}-${width}-${key}.png`;await page.screenshot({path:path.join(out,'screenshots',file)});result.screenshot=file;
-     if(key==='leads'){await page.locator('.table-shell').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'screenshots',`after-${theme}-${width}-leads-table.png`)});}
+     if(key==='leads'&&await page.locator('.table-shell').isVisible()){await page.locator('.table-shell').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'screenshots',`after-${theme}-${width}-leads-table.png`)});}
     }
    }catch(e){result.failure=e.message;failures.push({key,width,theme,message:e.message.slice(0,200)});await page.screenshot({path:path.join(out,'screenshots',`failed-${theme}-${width}-${key}.png`)}).catch(()=>{});}
    page.off('pageerror',error);page.off('response',response);page.off('request',request);results.push(result);

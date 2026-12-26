@@ -1,0 +1,16 @@
+{% load crm_groups %}
+<section class="m10-explore" aria-label="Management workspace">
+{% if view == 'ceo' %}
+<div class="m10-grid two">
+<details class="m10-panel" data-m10-url="{% url 'main_dashboard' %}?modern_panel=briefing"><summary><span>Daily CEO briefing<small>Deadlines, priorities and team attention</small></span></summary><div class="m10-body" aria-live="polite">Open to review current records.</div></details>
+<details class="m10-panel" data-m10-url="{% url 'main_dashboard' %}?modern_panel=health"><summary><span>Business health<small>Proposed score · data completeness first</small></span></summary><div class="m10-body" aria-live="polite">A score is withheld until important inputs are verified.</div></details>
+</div>
+{% elif view == 'daily' %}
+<section class="m10-panel"><p class="m10-kicker">YOUR DAY, ORGANIZED</p><h2>My Work</h2><p>Open your permitted work. The same task, calendar and KPI records stay connected.</p><div class="m10-workspace-links">
+{% if request.user|can_access:'can_customers' %}<a href="{% url 'customers_list' %}">Customers</a>{% endif %}
+<a href="#step4-tasks">My Tasks</a><a href="#step4-followups">My Follow Ups</a><a href="{% url 'notification_list' %}?status=unread">My Notifications</a>
+{% if request.user|can_access:'can_calendar' %}<a href="{% url 'calendar_list' %}">My Calendar & Deadlines</a>{% endif %}
+{% if request.user|can_access:'can_leads' %}<a href="{% url 'salesperson_profile' %}">My Performance</a><a href="{% url 'leads_list' %}?view=my">My Customers & Documents</a>{% endif %}
+</div><details class="m10-panel" data-m10-url="{% url 'main_dashboard' %}?modern_panel=work"><summary><span>My assigned and completed work<small>Current tasks and recent completion history</small></span></summary><div class="m10-body" aria-live="polite">Open to load your records.</div></details>{% if request.user|can_access:'can_customers' %}<details class="m10-panel" data-m10-url="{% url 'main_dashboard' %}?modern_panel=my_customers"><summary><span>My Customers &amp; Documents<small>Assigned customer relationships and follow ups</small></span></summary><div class="m10-body" aria-live="polite">Open your assigned customer records.</div></details>{% endif %}</section>
+{% endif %}
+</section>

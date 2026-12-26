@@ -144,6 +144,42 @@ def _protected_media_response(request, path):
     # Match the existing nginx deny rules; finance retains its dedicated guards.
     if parts[0] in _FINANCIAL_DIRECTORIES:
         raise Http404
+    if parts[0]=='lead_files' or Lead.objects.filter(attachment=path).exists():
+        if not request.user.is_authenticated:return redirect_to_login(request.get_full_path())
+        if is_restricted_production_user(request.user) or not can_access_operations_module(request.user,'leads'):raise Http404
+        from crm.services.operations_permissions import scope_sales_leads
+        if not scope_sales_leads(Lead.objects.filter(attachment=path),request.user).exists():raise Http404
+        return _file_response(parts)
+    # Chatter and opportunity documents are internal, even when their legacy
+    # storage prefix previously reached the public-media fallback.
+    if parts[0] == 'chatter_attachments' or LeadComment.objects.filter(attachment=path).exists():
+        if not request.user.is_authenticated:
+            return redirect_to_login(request.get_full_path())
+        if is_restricted_production_user(request.user):
+            raise Http404
+        from crm.services.chatter_permissions import visible_chatter_comments
+        if not visible_chatter_comments(request.user).filter(attachment=path).exists():
+            raise Http404
+        return _file_response(parts)
+    from crm.models import OpportunityFile, OpportunityDocument
+    stored_opportunity_file = OpportunityFile.objects.filter(file=path).order_by().values('pk').union(OpportunityDocument.objects.filter(file=path).order_by().values('pk')).exists()
+    if parts[0] in {'opportunity_files', 'opportunity_documents'} or stored_opportunity_file:
+        if not request.user.is_authenticated:
+            return redirect_to_login(request.get_full_path())
+        if is_restricted_production_user(request.user) or not can_access_operations_module(request.user,'opportunities'):
+            raise Http404
+        from crm.models import OpportunityFile, OpportunityDocument
+        from crm.services.financial_permissions import can_view_sensitive_financials
+        allowed = scope_sales_opportunities(Opportunity.objects.all(), request.user)
+        from crm.services.collaboration import visible_opportunity_documents
+        files=OpportunityFile.objects.filter(opportunity__in=allowed,file=path).order_by().values('pk')
+        docs=visible_opportunity_documents(request.user,OpportunityDocument.objects.filter(opportunity__in=allowed,file=path)).order_by().values('pk')
+        if not files.union(docs).exists():
+            raise Http404
+        return _file_response(parts)
+    reference_file=ProductReferenceImage.objects.filter(image=path).exists()
+    if reference_file and not request.user.is_authenticated:
+        return redirect_to_login(request.get_full_path())
     orders = _production_orders_for_file(path)
     production_file = parts[0] in _PRODUCTION_DIRECTORIES or orders.exists()
     if not request.user.is_authenticated:
@@ -161,6 +197,8 @@ def _protected_media_response(request, path):
         if _employee_can_download_shared_reference(request.user, path):
             return _file_response(parts)
         return _production_file_response(request, parts, orders)
+    if reference_file and not _employee_can_download_shared_reference(request.user,path):
+        raise Http404
     # Preserve existing employee access to unrelated media; the restricted
     # account never reaches this branch.
     return _file_response(parts)

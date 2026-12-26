@@ -898,6 +898,13 @@ class CustomerEvent(models.Model):
         return f"{self.customer_id} {self.event_type} {self.created_at:%Y-%m-%d}"
 
 class LeadComment(models.Model):
+    customer = models.ForeignKey("Customer", null=True, blank=True, on_delete=models.SET_NULL, related_name="chatter_comments")
+    quotation = models.ForeignKey("CostingHeader", null=True, blank=True, on_delete=models.SET_NULL, related_name="chatter_comments")
+    quick_quotation = models.ForeignKey("QuickCosting", null=True, blank=True, on_delete=models.SET_NULL, related_name="chatter_comments")
+    reply_to = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="replies")
+    document_category = models.CharField(max_length=20, default="other", choices=[(v,v.title()) for v in ("design","technical","sampling","sales","finance","production","shipping","other")])
+    financial_side = models.CharField(max_length=2, blank=True, default="", choices=[("CA", "Canada"), ("BD", "Bangladesh")])
+    submission_token = models.UUIDField(null=True, blank=True, unique=True)
     lead = models.ForeignKey(
         Lead,
         related_name="comments",

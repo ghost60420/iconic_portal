@@ -4,12 +4,13 @@
 {% if view == "classic" %}<link rel="stylesheet" href="{% static 'crm/dashboard.css' %}">{% endif %}
 {% include "crm/dashboard/_view_icons.html" %}
 <main id="step4-workspace" class="step4-workspace {% if view == 'classic' %}dashboard-shell{% endif %}" data-view="{{ view }}" {% if view == "classic" %}data-dashboard-root data-dashboard-server-order data-density="comfortable"{% endif %}>
-  <header class="step4-heading {% if view == 'classic' %}dashboard-topbar{% endif %}">
+  <header class="m10-hero step4-heading {% if view == 'classic' %}dashboard-topbar{% endif %}">
     <div><p class="step4-eyebrow">ICONIC / {% if view == 'ceo' %}BUSINESS OVERVIEW{% elif view == 'daily' %}YOUR WORKSPACE{% else %}CLASSIC WORKSPACE{% endif %}</p>
     <h1>{% if view == "ceo" %}CEO View{% elif view == "daily" %}Daily Operations{% else %}CRM Dashboard{% endif %}</h1>
     <p>{% if view == "ceo" %}See what needs attention across sales, finance and production.{% elif view == "daily" %}Your next action, assigned work and follow-ups in one place.{% else %}Your familiar CRM modules. Open detailed widgets when you need them.{% endif %}</p></div>
     <span class="step4-date">{{ today|date:"D, M j, Y" }}</span>
   </header>
+  {% include "crm/modernization/_sections.html" %}
   {% if view == "classic" %}<form method="get" class="step4-range-form"><label>Range <select name="days"><option value="7" {% if period_days == 7 %}selected{% endif %}>Last 7 days</option><option value="30" {% if period_days == 30 %}selected{% endif %}>Last 30 days</option><option value="60" {% if period_days == 60 %}selected{% endif %}>Last 60 days</option><option value="90" {% if period_days == 90 %}selected{% endif %}>Last 90 days</option><option value="180" {% if period_days == 180 %}selected{% endif %}>Last 180 days</option></select></label><label>From <input type="date" name="date_from" value="{{ filter_values.date_from|default:'' }}"></label><label>To <input type="date" name="date_to" value="{{ filter_values.date_to|default:'' }}"></label><button type="submit">Apply</button><span>{{ period_label }} · Financial activity; open work remains current</span></form>{% endif %}
   <section class="step4-attention" aria-label="Important alerts and approvals">
     <div><span class="step4-eyebrow">NEEDS ATTENTION</span><strong>{{ crm_header_unread_count }} unread alert{{ crm_header_unread_count|pluralize }}</strong><a href="{% url 'notification_list' %}?status=unread">Review alerts →</a></div>
@@ -19,10 +20,10 @@
   </section>
   {% if crm_header_notifications %}<details class="step4-alerts"><summary>Important business alerts</summary><ul>{% for alert in crm_header_notifications %}<li><a href="{{ alert.open_url }}">{{ alert.title }}</a><span>{{ alert.message|truncatechars:140 }}</span></li>{% endfor %}</ul><a href="{% url 'notification_list' %}">All notifications →</a></details>{% endif %}
   {% if view == "ceo" %}
-    <div class="step4-section-heading"><div><p class="step4-eyebrow">MONTH TO DATE / {{ month_start|date:"M Y" }}</p><h2>Sales & financial performance</h2></div><a class="step4-button" href="{% url 'finance_operations_center' %}">Financial Center →</a></div>
+    <section class="m10-exec-financial"><div class="step4-section-heading"><div><p class="step4-eyebrow">MONTH TO DATE / {{ month_start|date:"M Y" }}</p><h2>Sales & financial performance</h2></div><a class="step4-button" href="{% url 'finance_operations_center' %}">Financial Center →</a></div>
     {% include "crm/dashboard/_financial_summary.html" %}
     {% if can_view_setup_finance %}<details class="step4-panel step4-lazy" data-widget-key="finance" data-widget-url="{% url 'main_dashboard' %}?widget=finance&amp;details=setup" id="step9-ceo-finance-details"><summary><span>Bank readiness, supplier balances, payroll and factory funding<small>Load separate country and currency details</small></span><span class="step4-expand-label">Open</span></summary><div class="step4-widget-body" aria-live="polite"><p class="step4-muted">Open to load current financial records. Unverified balances remain unavailable.</p></div></details>{% endif %}
-    <div class="step4-two-column">
+    </section><div class="step4-two-column">
       <section class="step4-panel"><div class="step4-section-heading"><h2>Production progress</h2><span>{{ production_total }} orders</span></div>{% include "crm/dashboard/_production_summary.html" %}</section>
       <section class="step4-panel"><h2>Sales team KPI</h2>{% include "crm/dashboard/_team_summary.html" %}</section>
     </div>

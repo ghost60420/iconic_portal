@@ -1469,6 +1469,10 @@ def leads_list(request):
         per_page = 50
 
     qs = scope_sales_lead_queue(Lead.objects.select_related("assigned_to"), request.user)
+    from django.db.models import Exists, OuterRef
+    from crm.services.operations_notifications import visible_notifications
+    qs = qs.annotate(has_unread_activity=Exists(visible_notifications(request.user).filter(
+        is_read=False, record_content_type__app_label='crm',record_content_type__model='lead',record_object_id=OuterRef('pk'))))
 
     if view == "available":
         qs = qs.filter(available_sales_lead_q())
@@ -1533,6 +1537,8 @@ def leads_list(request):
 
     if market:
         qs = qs.filter(market__iexact=market)
+    if request.GET.get("country"):
+        qs = qs.filter(country__icontains=request.GET["country"].strip()[:100])
 
     if owner:
         matching_profile_ids = employee_profile_ids_matching(owner)
@@ -1818,6 +1824,7 @@ def leads_list(request):
 
     context = {
         "page_obj": page_obj,
+        "list_today": today,
         "per_page": per_page,
         "lead_status_filter_choices": LEAD_LIST_STATUS_CHOICES,
         "selected_lead_status": selected_lead_status,
@@ -2455,6 +2462,10 @@ def edit_lead(request, pk):
             print("LEAD FORM ERRORS:", form.errors.as_json())
     else:
         form = LeadForm(instance=lead)
+        proposed = request.GET.get("proposed_status", "")
+        if proposed in {value for value, label in form.fields["lead_status"].choices}:
+            form.initial["lead_status"] = proposed
+            messages.info(request, "Proposed stage only. Review the existing form and save to confirm.")
 
     return render(request, "crm/lead_form.html", {"form": form, "lead": lead})
 
@@ -3264,11 +3275,16 @@ def _send_chatter_mentions(request, comment):
         notify_chatter_mentions(comment, request.user)
 
 
+def _context_chatter(user=None):
+    # All old and new presentations share confidentiality, country and record scope.
+    return visible_chatter_comments(user).select_related(None) if user is not None else LeadComment.objects.exclude(document_category='finance')
+
+
 def _chatter_for_lead(lead, user=None):
     if user is not None and not can_access_chatter_record(user, "leads", lead):
         return LeadComment.objects.none()
     return (
-        LeadComment.objects.select_related("lead", "opportunity", "production", "author_user", "author_user__employee_profile")
+        _context_chatter(user).select_related("lead", "opportunity", "production", "author_user", "author_user__employee_profile")
         .filter(
             Q(lead=lead)
             | Q(opportunity__lead=lead)
@@ -3279,12 +3295,12 @@ def _chatter_for_lead(lead, user=None):
     )
 
 
-def _chatter_for_opportunity(opportunity, user=None):
-    if user is not None and not can_access_chatter_record(user, "opportunities", opportunity):
+def _chatter_for_opportunity(opportunity, user=None, *, check_record=True):
+    if user is not None and check_record and not can_access_chatter_record(user, "opportunities", opportunity):
         return LeadComment.objects.none()
     lead = opportunity.lead
     return (
-        LeadComment.objects.select_related("lead", "opportunity", "production", "author_user", "author_user__employee_profile")
+        _context_chatter(user).select_related("lead", "opportunity", "production", "author_user", "author_user__employee_profile")
         .filter(
             Q(opportunity_id=opportunity.pk)
             | Q(production__opportunity_id=opportunity.pk)
@@ -3306,7 +3322,7 @@ def _chatter_for_production(order, user=None):
     if lead:
         filters |= Q(lead=lead, opportunity__isnull=True, production__isnull=True)
     return (
-        LeadComment.objects.select_related("lead", "opportunity", "production", "author_user", "author_user__employee_profile")
+        _context_chatter(user).select_related("lead", "opportunity", "production", "author_user", "author_user__employee_profile")
         .filter(filters)
         .order_by("-pinned", "-created_at")
         .distinct()
@@ -3480,7 +3496,7 @@ def _lead_detail_impl(request, pk):
                 return HttpResponseForbidden("You do not have access to this lead's chatter.")
             comment_id = (request.POST.get("comment_id") or "").strip()
             if comment_id:
-                c = LeadComment.objects.filter(
+                c = visible_chatter_comments(request.user).filter(
                     Q(id=comment_id, lead=lead)
                     | Q(id=comment_id, opportunity__lead=lead)
                     | Q(id=comment_id, production__lead=lead)
@@ -4111,7 +4127,7 @@ def opportunity_detail(request, pk):
         "headers": header_rows,
         "quicks": quick_rows,
         "assignees": _active_crm_user_options(),
-        "comments": _chatter_for_opportunity(parent).only(
+        "comments": _chatter_for_opportunity(parent, request.user, check_record=False).only(
             *[field.attname for field in LeadComment._meta.concrete_fields],
             "lead__id", "opportunity__id", "production__id",
             "author_user__id", "author_user__username", "author_user__first_name", "author_user__last_name",
@@ -4204,7 +4220,7 @@ def opportunity_detail(request, pk):
     # The initial lookup already applies the same opportunity ownership scope
     # used by chatter. Retain module authorization without reading it again.
     comments = (
-        (panel("comments") if read_panels else _chatter_for_opportunity(opportunity))
+        (panel("comments") if read_panels else _chatter_for_opportunity(opportunity, request.user))
         if can_access_operations_module(request.user, "opportunities")
         else LeadComment.objects.none()
     )
@@ -4368,7 +4384,7 @@ def opportunity_detail(request, pk):
                 return HttpResponseForbidden("You do not have access to this opportunity's chatter.")
             comment_id = (request.POST.get("comment_id") or "").strip()
             if comment_id and lead:
-                c = LeadComment.objects.filter(
+                c = visible_chatter_comments(request.user).filter(
                     Q(id=comment_id, opportunity=opportunity)
                     | Q(id=comment_id, production__opportunity=opportunity)
                     | Q(id=comment_id, lead=lead, opportunity__isnull=True, production__isnull=True)
@@ -4842,7 +4858,7 @@ def customer_ai_detail(request, pk):
                 f"{(a.description or '')[:100]}"
             )
 
-    comments = LeadComment.objects.filter(lead__in=leads).order_by("-created_at")[:5] if lead else []
+    comments = visible_chatter_comments(request.user).filter(lead__in=leads).order_by("-created_at")[:5] if lead else []
     if comments:
         base_info.append("Recent notes:")
         for c in comments:
@@ -10529,7 +10545,7 @@ def production_detail(request, pk):
                     filters |= Q(id=comment_id, opportunity=opportunity)
                 if lead:
                     filters |= Q(id=comment_id, lead=lead, opportunity__isnull=True, production__isnull=True)
-                comment = LeadComment.objects.filter(filters).first()
+                comment = visible_chatter_comments(request.user).filter(filters).first()
                 if comment:
                     comment.pinned = not comment.pinned
                     comment.save(update_fields=["pinned"])
@@ -15008,6 +15024,9 @@ def main_dashboard(request):
     from crm.services.operations_dashboard import (
         dashboard_view_state, modern_dashboard_context, classic_widget_context,
     )
+    if request.GET.get('modern_panel'):
+        from crm.views_management_workspace import management_panel
+        return management_panel(request)
     state = dashboard_view_state(request)
     requested = request.GET.get("view")
     if requested is not None:
