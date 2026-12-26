@@ -58,9 +58,14 @@
   });
  });
  // Measure the real fixed header instead of assuming a height at each viewport/theme.
- const header=document.querySelector('.crm-topbar');
- function setPanelOffset(){const corporate=document.documentElement.dataset.theme==='corporate'&&innerWidth>=1100;document.documentElement.style.setProperty('--compact-header-offset',(corporate?0:Math.ceil(header?.getBoundingClientRect().height||0))+'px');}
- if(header&&window.ResizeObserver)new ResizeObserver(setPanelOffset).observe(header);
+ const header=document.querySelector('.crm-topbar'),quickbar=document.querySelector('.crm-quickbar');
+ function setPanelOffset(){
+  const corporate=document.documentElement.dataset.theme==='corporate'&&innerWidth>=1100;
+  const nav=corporate?0:Math.ceil(header?.getBoundingClientRect().height||0),quick=Math.ceil(quickbar?.getBoundingClientRect().height||0);
+  document.documentElement.style.setProperty('--compact-navigation-offset',nav+'px');
+  document.documentElement.style.setProperty('--compact-header-offset',(nav+quick)+'px');
+ }
+ if(window.ResizeObserver){const observer=new ResizeObserver(setPanelOffset);if(header)observer.observe(header);if(quickbar)observer.observe(quickbar);}
  window.addEventListener('resize',setPanelOffset);new MutationObserver(setPanelOffset).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});setPanelOffset();
  document.querySelectorAll('[data-m10-sales-view]').forEach(b=>b.addEventListener('click',()=>{
   const mode=b.dataset.m10SalesView;document.querySelectorAll('[data-m10-sales-view]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));

@@ -167,7 +167,6 @@
   html[data-theme="corporate"] body .crm-topbar .crm-userbox { gap: 8px; }
   html[data-theme="corporate"] body .crm-topbar .crm-dropdown-menu { left: 220px !important; }
   html[data-theme="corporate"] body .crm-topbar .crm-submenu-panel { left: 620px !important; }
-  html[data-theme="corporate"] body .crm-wrapper .m10-collaboration { --compact-header-offset: 0px; }
 }
 
 /* Internal detail columns respond to their actual 70% parent, not full viewport width. */
@@ -253,4 +252,8 @@
 }
 @media screen {
  html[data-theme] body .crm-wrapper .m10-collaboration .crm-chatter-person small b { color:var(--theme-text)!important; background:var(--theme-soft); border-radius:4px; padding:1px 4px; font-weight:600; }
+}
+
+@media screen {
+ html[data-theme] body .crm-quickbar { top:var(--compact-navigation-offset,58px)!important; }
 }
