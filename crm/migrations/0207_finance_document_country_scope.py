@@ -13,6 +13,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='leadcomment',
             name='financial_side',
-            field=models.CharField(blank=True, choices=[('CA', 'Canada'), ('BD', 'Bangladesh')], default='', max_length=2),
+            field=models.CharField(blank=True, choices=[('CA', 'Canada'), ('BD', 'Bangladesh')], db_default='', default='', max_length=2),
         ),
     ]

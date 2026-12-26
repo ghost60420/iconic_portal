@@ -38,7 +38,7 @@ class UserDashboardPreference(models.Model):
         on_delete=models.CASCADE,
         related_name="dashboard_preference",
     )
-    workspace_state = models.JSONField(default=dict, blank=True)
+    workspace_state = models.JSONField(default=dict, db_default={}, blank=True)
     hidden_widgets = models.JSONField(default=list, blank=True)
     widget_order = models.JSONField(default=list, blank=True)
     updated_at = models.DateTimeField(auto_now=True)

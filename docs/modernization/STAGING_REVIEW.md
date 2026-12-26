@@ -46,6 +46,8 @@ Migrations `0206_collaboration_and_workspace_preferences` and `0207_finance_docu
 - LeadComment: nullable customer, quotation, quick_quotation and reply_to relationships; document_category; nullable unique submission_token; financial_side.
 - UserDashboardPreference: workspace_state JSON for personal checklist selections.
 
+The three new non-null fields also have database-level defaults (`other`, empty country, and empty preference object), allowing the previous release to insert notes and user preferences after a code rollback. This compatibility correction was made during the approved deployment preflight; it changes no visual design or accounting behavior.
+
 No financial schema or historical data migration. Existing records are not rewritten into a new communication system. Defaults leave old notes unclassified rather than inventing financial country mappings. Daily selection summaries retain 90 days; existing SystemActivityLog keeps the activity history.
 
 The migrations were applied and reversed only on disposable staging recovery copies. All 207 original tables' original columns/rows compared unchanged, foreign keys remained valid and SQLite integrity was OK. Reversing these migrations after users create new metadata would lose that metadata; production rollback must therefore normally retain the additive columns.

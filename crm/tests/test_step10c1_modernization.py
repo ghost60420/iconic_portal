@@ -222,3 +222,26 @@ class ModernizationTests(TestCase):
         self.assertFalse(_chatter_for_opportunity(self.opportunity,self.sales).filter(pk=private.pk).exists())
         self.assertFalse(_chatter_for_production(self.order,self.pm).filter(pk=private.pk).exists())
         self.assertTrue(_chatter_for_production(self.order,self.ceo).filter(pk=private.pk).exists())
+
+    def test_previous_release_inserts_omit_new_columns_safely(self):
+        # Reproduce the SQL shape of the previous model, including its omission
+        # of every new field. Database defaults are required for code rollback.
+        note=LeadComment.objects.create(lead=self.lead,content='Rollback compatibility',author_user=self.ceo)
+        additions={'customer','quotation','quick_quotation','reply_to','document_category','financial_side','submission_token'}
+        old_columns=[f.column for f in LeadComment._meta.concrete_fields if not f.primary_key and f.name not in additions]
+        quote=connection.ops.quote_name
+        columns=','.join(map(quote,old_columns))
+        with connection.cursor() as cursor:
+            cursor.execute(f'INSERT INTO crm_leadcomment ({columns}) SELECT {columns} FROM crm_leadcomment WHERE id=%s',[note.pk])
+            new_id=cursor.lastrowid
+        restored=LeadComment.objects.get(pk=new_id)
+        self.assertEqual((restored.document_category,restored.financial_side),('other',''))
+        from django.contrib.auth import get_user_model
+        old_user=get_user_model().objects.create_user(username='rollback-old-preference')
+        preference,_=UserDashboardPreference.objects.get_or_create(user=self.ceo)
+        fields=[f for f in UserDashboardPreference._meta.concrete_fields if not f.primary_key and f.name!='workspace_state']
+        columns=','.join(quote(f.column) for f in fields)
+        values=[f.get_db_prep_save(old_user.pk if f.name=='user' else getattr(preference,f.attname),connection) for f in fields]
+        with connection.cursor() as cursor:
+            cursor.execute(f'INSERT INTO crm_userdashboardpreference ({columns}) VALUES ({",".join(["%s"]*len(fields))})',values)
+        self.assertEqual(UserDashboardPreference.objects.get(user=old_user).workspace_state,{})
