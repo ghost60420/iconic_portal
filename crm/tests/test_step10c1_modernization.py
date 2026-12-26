@@ -245,3 +245,16 @@ class ModernizationTests(TestCase):
         with connection.cursor() as cursor:
             cursor.execute(f'INSERT INTO crm_userdashboardpreference ({columns}) VALUES ({",".join(["%s"]*len(fields))})',values)
         self.assertEqual(UserDashboardPreference.objects.get(user=old_user).workspace_state,{})
+
+    def test_manager_department_customer_journey_cold_and_warm_budget(self):
+        from crm.models import Department
+        department,_=Department.objects.get_or_create(code='accounts',defaults={'name':'Accounts'})
+        for user in (self.finance,self.pm):
+            user.groups.add(Group.objects.get_or_create(name='Manager')[0])
+            profile=user.employee_profile;profile.department_ref=department;profile.save(update_fields=['department_ref'])
+            self.client.force_login(user);cache.clear();ContentType.objects.clear_cache()
+            for temperature in ('cold','warm'):
+                with CaptureQueriesContext(connection) as queries:
+                    response=self.client.get(self.url('customer',self.customer.pk),{'filter':'journey'})
+                self.assertEqual(response.status_code,200)
+                self.assertLessEqual(len(queries),8,(user.pk,temperature,len(queries)))

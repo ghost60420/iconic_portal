@@ -16,6 +16,8 @@ from crm.services.employee_profiles import employee_display_name
 @login_required
 @require_http_methods(['GET','POST'])
 def collaboration_panel(request,kind,pk):
+    from crm.services.operations_permissions import prepare_request_permissions
+    prepare_request_permissions(request.user)
     record=target_record(request.user,kind,pk)
     qs=comments_for(request.user,kind,record)
     try:
