@@ -10003,6 +10003,19 @@ def production_detail(request, pk):
             return HttpResponseForbidden("This production section is not available.")
         return restricted_production_detail(request, pk)
     read_panel = request.GET.get("production_panel", "") if request.method in {"GET", "HEAD"} else None
+    if read_panel == "files" and request.GET.get("reference_library") == "1":
+        from crm.services.production_references import library_response
+        try:
+            return library_response(request, pk)
+        except ValidationError as exc:
+            return HttpResponse("; ".join(exc.messages), status=400)
+    reference_page = 1
+    if read_panel == "files":
+        from crm.services.production_references import page_number
+        try:
+            reference_page = page_number(request.GET.get("reference_page"))
+        except ValidationError as exc:
+            return HttpResponse("; ".join(exc.messages), status=400)
     panels = {"order": "Order Sheet & Product Details", "materials": "Materials", "files": "Files & Photos",
               "shipping": "Shipment History", "invoices": "Invoices & Payments", "source": "Approved Quotation",
               "finance": "Local Financial Summary", "costing": "Detailed Costing", "workflow": "Linked Workflow",
@@ -10106,7 +10119,7 @@ def production_detail(request, pk):
     if read_panel is None:
         prefetch_related_objects([order], *detail_prefetches)
     else:
-        _production_display_prefetch(order, detail_prefetches, read_panel, request.user)
+        _production_display_prefetch(order, detail_prefetches, read_panel, request.user, files_page=reference_page)
         remember_permitted_record(request, "production", order, is_favorite=order._current_user_favorite)
         if read_panel:
             # A fragment is part of the same visit, not another recent-record event.
@@ -10623,6 +10636,9 @@ def production_detail(request, pk):
         **workflow_visibility,
     }
 
+    if load("files"):
+        from crm.services.production_references import reference_context
+        context.update(reference_context(order, attachments, request.user, reference_page, images=reference_images))
     if read_panel:
         from django.middleware.csrf import get_token
         from django.template.loader import render_to_string
@@ -10634,7 +10650,7 @@ def production_detail(request, pk):
     return render(request, "crm/production_detail.html", context)
 
 
-def _production_display_prefetch(order, prefetches, panel, user):
+def _production_display_prefetch(order, prefetches, panel, user, files_page=1):
     """Reuse Step 4's ORM display batching for one authorized order request.
 
     Only requested sections are loaded. No permission or result is cached across
@@ -10678,6 +10694,8 @@ def _production_display_prefetch(order, prefetches, panel, user):
                 **workflow_lifecycle_annotations(actuals=panel == "costing"))[:1]
         if name == "invoices":
             queryset = queryset.select_related("quick_costing", "costing_header__smv")
+        if name == "attachments" and panel == "files":
+            queryset = queryset.order_by("-created_at", "-pk")[(files_page - 1) * 20:files_page * 20 + 1]
         querysets[name] = queryset
     image_filter = Q(production_order_id=order.pk)
     if order.opportunity_id:
@@ -10848,24 +10866,26 @@ def production_delete(request, pk):
 
 @require_POST
 def production_attachment_add(request, pk):
-    """
-    Add one attachment to a production order.
-    """
-    order = get_object_or_404(ProductionOrder, pk=pk)
-    file = request.FILES.get("file")
-    name = request.POST.get("name", "")
-
-    if file:
-        ProductionOrderAttachment.objects.create(
-            order=order,
-            file=file,
-            name=name or file.name,
-        )
-        messages.success(request, "Attachment added.")
-    else:
-        messages.error(request, "No file selected.")
-
-    return redirect("production_detail", pk=order.pk)
+    """Reuse the existing upload endpoint for scoped reference operations."""
+    from crm.services.production_references import save_reference_action, ReferenceSubmissionError
+    try:
+        outcome = save_reference_action(request, pk)
+        message = outcome["message"] if isinstance(outcome, dict) else outcome
+    except ValidationError as exc:
+        errors = exc.form.errors.get_json_data() if isinstance(exc, ReferenceSubmissionError) else {}
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return JsonResponse({"ok": False, "message": "; ".join(exc.messages), "errors": errors}, status=400)
+        return render(request, "crm/partials/production_reference_error.html", {
+            "error": "; ".join(exc.messages), "form": getattr(exc, "form", None),
+            "order_id": pk, "submission": request.POST,
+        }, status=400)
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        result = {"ok": True, "message": message}
+        if isinstance(outcome, dict):
+            result["revision"] = outcome["revision"]
+        return JsonResponse(result)
+    messages.success(request, message)
+    return redirect(reverse("production_detail", args=[pk]) + "#step5-section-files")
 
 
 @require_POST
@@ -10873,8 +10893,13 @@ def production_attachment_delete(request, pk, att_pk):
     """
     Remove one attachment from a production order.
     """
-    order = get_object_or_404(ProductionOrder, pk=pk)
+    from django.core.exceptions import PermissionDenied
+    from crm.services.production_references import can_manage, _audit
+    if not can_manage(request.user):
+        raise PermissionDenied
+    order = get_object_or_404(scope_production_orders(ProductionOrder.objects.all(), request.user), pk=pk)
     att = get_object_or_404(ProductionOrderAttachment, pk=att_pk, order=order)
+    _audit(request, order, "reference_remove", {"id": att.pk, "file": att.file.name, "metadata": att.reference_metadata}, None)
     att.delete()
     messages.success(request, "Attachment deleted.")
     return redirect("production_detail", pk=order.pk)

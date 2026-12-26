@@ -24,14 +24,22 @@
     details.addEventListener('toggle', () => {if (details.open) load(details);});
     details.addEventListener('click', event => {
       if (event.target.closest('[data-production-retry]')) load(details, details.dataset.failedUrl);
-      const link = event.target.closest('[data-finance-load]');
-      if (link && details.hasAttribute('data-finance-section')) {event.preventDefault(); load(details, link.href);}
+      const link = event.target.closest('[data-finance-load], [data-production-load]');
+      if (link && (details.hasAttribute('data-finance-section') || link.hasAttribute('data-production-load'))) {event.preventDefault(); load(details, link.href);}
     });
     details.addEventListener('submit', event => {
       if (!event.target.matches('[data-finance-filter]')) return;
       event.preventDefault();
       load(details, location.pathname + '?' + new URLSearchParams(new FormData(event.target)));
     });
+  });
+  document.addEventListener('production-reference-saved', async event => {
+    const details=event.detail.root.closest('[data-production-section]');
+    if(!details)return;
+    for(const url of requests.keys()){const parsed=new URL(url,location.href);if(parsed.pathname===location.pathname && parsed.searchParams.get('production_panel')==='files')requests.delete(url);}
+    delete details.dataset.loaded;
+    await load(details);
+    const status=details.querySelector('[data-reference-status]');if(status)status.textContent=event.detail.message;
   });
   function openAnchor(hash) {
     if (!hash || !hash.startsWith('#')) return;

@@ -85,7 +85,7 @@ def validate_file(upload):
         except BadZipFile:raise ValidationError('The document package is invalid.')
         finally:upload.seek(0)
 
-def customer_documents(user,customer,category='',page=1):
+def customer_documents(user,customer,category='',page=1,*,reference_only=False,document_keys=None):
     """One UNION query over authorized stored files; categories never copy bytes."""
     from django.db.models import F,Value,CharField
     from crm.models import Opportunity,OpportunityFile,OpportunityDocument,ProductionOrderAttachment,ProductReferenceImage
@@ -95,6 +95,7 @@ def customer_documents(user,customer,category='',page=1):
     def rows(qs,path,label,stamp,source,cat):
         return qs.order_by().annotate(doc_path=F(path),doc_label=F(label),doc_date=F(stamp),doc_source=Value(source,output_field=CharField()),doc_category=F(cat[1:]) if cat.startswith('@') else Value(cat,output_field=CharField())).values('pk','doc_path','doc_label','doc_date','doc_source','doc_category')
     notes=comments_for(user,'customer',customer).exclude(attachment='').exclude(attachment__isnull=True)
+    if reference_only:notes=notes.exclude(document_category='finance')
     streams=[rows(notes,'attachment','content','created_at','Chatter','@document_category')]
     if can_access_operations_module(user,'leads'):
         leads=scope_sales_leads(Lead.objects.filter(customer=customer),user).exclude(attachment='').exclude(attachment__isnull=True)
@@ -104,10 +105,12 @@ def customer_documents(user,customer,category='',page=1):
         streams.append(rows(OpportunityFile.objects.filter(opportunity__in=opportunities),'file','original_name','uploaded_at','Opportunity file','other'))
         docs=OpportunityDocument.objects.filter(opportunity__in=opportunities)
         docs=visible_opportunity_documents(user,docs)
+        if reference_only:docs=docs.exclude(doc_type__in=('invoice','payment','financial'))
         streams.append(rows(docs,'file','original_name','uploaded_at','Opportunity document','sales'))
     if can_access_operations_module(user,'production'):
         orders=scope_production_orders(ProductionOrder.objects.filter(customer=customer),user)
-        streams.append(rows(ProductionOrderAttachment.objects.filter(order__in=orders),'file','name','created_at','Production','production'))
+        # Reused links are already represented by their original authorized source.
+        streams.append(rows(ProductionOrderAttachment.objects.filter(order__in=orders).exclude(reference_metadata__has_key='source'),'file','name','created_at','Production','production'))
     references=Q(pk__in=[])
     if can_access_operations_module(user,'leads'):
         references|=Q(lead__in=scope_sales_leads(Lead.objects.filter(customer=customer),user))
@@ -117,20 +120,24 @@ def customer_documents(user,customer,category='',page=1):
         references|=Q(production_order__in=orders)
     streams.append(rows(ProductReferenceImage.objects.filter(references),'image','caption','uploaded_at','Product reference','design'))
     from crm.services.financial_permissions import can_download_financial_document,scope_invoices_for_user,scope_finance_operations_for_user
-    if can_download_financial_document(user):
+    if not reference_only and can_download_financial_document(user):
         from crm.models import FinancialDocument,Invoice,FinanceOperation
         invoices=scope_invoices_for_user(Invoice.objects.filter(customer=customer),user)
         operations=scope_finance_operations_for_user(FinanceOperation.objects.filter(customer=customer),user)
         linked=Q(content_type__app_label='crm',content_type__model='invoice',object_id__in=invoices.values('pk'))|Q(content_type__app_label='crm',content_type__model='financeoperation',object_id__in=operations.values('pk'))
         streams.append(rows(FinancialDocument.objects.filter(linked),'file','description','created_at','Financial evidence','finance'))
     if category:streams=[qs.filter(doc_category=category) for qs in streams]
+    if document_keys is not None:
+        selected=Q(pk__in=[])
+        for source,ids in document_keys.items():selected|=Q(doc_source=source,pk__in=ids)
+        streams=[qs.filter(selected) for qs in streams]
     query=streams[0]
     if len(streams)>1:query=query.union(*streams[1:])
     result=list(query.order_by('-doc_date','pk')[(page-1)*20:page*20+1])
     from django.urls import reverse
     from urllib.parse import quote
     for row in result:
-        row['doc_label']=row['doc_label'][:100] or Path(row['doc_path']).name
+        row['doc_label']=row['doc_label'][:255 if reference_only else 100] or Path(row['doc_path']).name
         row['doc_url']=reverse('financial_document_download',args=[row['pk']]) if row['doc_source']=='Financial evidence' else '/media/'+quote(row['doc_path'])
     return result[:20],len(result)>20
 

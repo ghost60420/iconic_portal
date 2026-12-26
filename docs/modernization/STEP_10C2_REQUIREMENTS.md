@@ -1,10 +1,10 @@
 # Step 10C.2 — production reference requirements addendum
 
-Recorded December 26, 2026 from the CEO's additional instruction. Requirements 12–16 are accepted into the Step 10C.2 scope. Status: requirements recorded; implementation, verification and visual acceptance pending. This document does not authorize production deployment.
+Recorded December 26, 2026 from the CEO's additional instruction. Requirements 12–16 are accepted into the Step 10C.2 scope. Status: implemented and verified locally; CEO visual acceptance and production deployment approval remain pending. This document does not authorize production deployment.
 
 This is an addendum to the existing modernization project, not a new CRM module or document platform. An earlier Step 10C.2 specification containing items 1–11 was not present in the inspected workspace; those requirements are neither reconstructed nor replaced here.
 
-Last verified live release: `4f9796cd65bf6da0f804ce3414adb45f841804f3`. No application or production data changes are part of this requirements update.
+Last verified live release: `4f9796cd65bf6da0f804ce3414adb45f841804f3`. Production remains unchanged. The later local implementation below extends only the approved reference workflow.
 
 ## 12. Production Reference Image Style
 
@@ -109,6 +109,27 @@ Include these requirements in the Step 10C.2 implementation plan, acceptance mat
 
 Resolve applicable validation, permission, data-preservation and performance failures before requesting release approval. Obtain CEO visual review and explicit production deployment approval for the reviewed release. Preserve a verified backup and code/static rollback plan before deployment. No accounting activation is included.
 
-## Verification of this requirements-only update
+## Original requirements-only checkpoint (35e9144)
 
 Only Markdown documentation changed. No application routes, requests, database queries, schema, files stored for customers, permissions or live services changed. Runtime before/after query counts and cold/warm timings are not applicable to this documentation update; the implementation acceptance matrix above requires measured results before release.
+
+## Approved implementation design — December 26, 2026
+
+The CEO confirmed Files & Photos as the location; preserve Style image and Internal style name. The existing production-detail fragment and attachment POST endpoint are reused; no new page or URL is added. A focused reference helper keeps file validation, metadata and duplicate protection out of the large production handler.
+
+Schema review: migration 0208 adds `ProductionOrder.reference_setup` and `ProductionOrderAttachment.reference_metadata` (empty JSON defaults) plus an optional unique `reference_key` for new duplicate protection. Existing records receive no inferred categories, approvals or balances. Existing columns and storage paths are untouched. The nullable key does not impose uniqueness on historical files. This reuses the existing attachment table and storage instead of adding another document model. JSON values are validated by dedicated forms; existing activity logging retains changes.
+
+The migration is applied only to the copied synthetic database after an isolated checkpoint. Its SQL, schema drift and old-column preservation are verified before release. A live migration requires the later Step 10C.2 deployment approval; leaving additive fields in place during a code rollback is safer than dropping saved reference information.
+
+
+## Local acceptance results
+
+Implemented all approved items 12–16 in Files & Photos. The two existing style fields remain intact as the CEO confirmed. The searchable checklist dropdown keeps all 13 standard choices; general notes and custom types persist without attachments. Existing uploads, original-source links, protected downloads and activity logging are reused. There is no new CRM page or URL.
+
+Verification covers 103 distinct automated tests (the 100-test focused regression run plus three additional reference cases), with unchanged passing tests reused. The final 17 reference tests pass. Forty-five role/theme/viewport browser cases pass, plus real synthetic browser saves, validation, multiple upload, preview, file reuse and individual instructions. Themes are evaluated after their existing transition finishes, not during intermediate colors.
+
+Initial production detail is unchanged at no more than eight queries. Files & Photos is five queries without source links and six with source access verification; the customer picker is five cold/warm queries for authorized management. Notes & History remains at most eight. Paging 100 attachments shows no query growth; only twenty are displayed at a time. The picker reuses the existing fragment recent-record suppression to avoid redundant visit lookups.
+
+The isolated migration retained every pre-existing column across 207 tables. Thirty-four financial tables, seven permission tables and all prior customer, sales, production and reference values match the original isolated fixture. All seven posted/reversed fixture journals balance. No live records, services, financial activations or AWS resources changed.
+
+Review evidence and screenshots are in the Step 10C.2 report in the main workspace and `artifacts/crm2-step10c2-references-20261226`. The local preview uses synthetic records only. Before any later approved production rollout, verify a fresh server-side checkpoint, review migration 0208 against the current production schema, deploy only the approved commit, and repeat applicable live checks. A code/static rollback must retain the additive fields and all saved reference data; do not restore or overwrite the live database.

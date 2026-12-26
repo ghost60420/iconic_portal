@@ -6,6 +6,8 @@
 {% else %}
 <link rel="stylesheet" href="{% static 'crm/production_detail.css' %}?v=step5c-container-width-20261221">
 <link rel="stylesheet" href="{% static 'crm/production_stages.css' %}?v=production-stage-controls-1">
+<link rel="stylesheet" href="{% static 'crm/production_references.css' %}?v=10c2-1">
+<script src="{% static 'crm/production_references.js' %}?v=10c2-1" defer></script>
 {% include "crm/partials/production_density_assets.html" %}
 
 <div class="production-detail crm-modern-bridge crm-production-bridge" data-crm-density="compact">
@@ -363,7 +365,7 @@
   </section>
 </div>
 
-<script src="{% static 'crm/production_sections.js' %}?v=step5-1" defer></script>
+<script src="{% static 'crm/production_sections.js' %}?v=10c2-1" defer></script>
 <script src="{% static 'crm/production_stages.js' %}?v=production-stage-controls-1" defer></script>
 <script>
   document.addEventListener("DOMContentLoaded", function () {

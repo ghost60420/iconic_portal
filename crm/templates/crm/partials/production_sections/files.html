@@ -1,61 +1,71 @@
 {% load static crm_people platform_tools crm_extras %}
-      <article class="production-panel" id="production-files">
-        <div class="production-panel-head">
-          <div>
-            <h2>Attachments</h2>
-            <p>Photos, files, progress images, tech packs, and approval documents.</p>
-          </div>
-        </div>
-
-        <form action="{% url 'production_attachment_add' order.pk %}" method="post" enctype="multipart/form-data" class="production-upload-form">
-          {% csrf_token %}
-          <label>
-            <span>File</span>
-            <input type="file" name="file">
-          </label>
-          <label>
-            <span>File name</span>
-            <input type="text" name="name" placeholder="Optional file name">
-          </label>
-          <button type="submit" class="production-btn production-btn--primary">Upload</button>
+<article class="production-panel p10c2-references" id="production-files">
+  <div class="production-panel-head"><div><h2>References, Files & Photos</h2><p>Choose reference types, record instructions and reuse customer files. Attachments can be added later.</p></div></div>
+  <div data-reference-status role="status" aria-live="polite"></div>
+  {% if can_manage_references %}
+  <form action="{% url 'production_attachment_add' order.pk %}" method="post" data-reference-form data-reference-setup>
+    {% csrf_token %}<input type="hidden" name="reference_action" value="setup">{{ reference_setup_form.revision }}
+    <div class="p10c2-fields">
+      <div class="p10c2-field"><label>Reference Image Style</label>
+        <details class="p10c2-picker"><summary data-reference-selected>Select reference types</summary>
+          <label for="p10c2-reference-search">Search reference types</label><input id="p10c2-reference-search" type="search" data-reference-search placeholder="Search pictures, tech pack…" autocomplete="off">
+          <div data-reference-options>{{ reference_setup_form.types }}</div>
+          <p data-reference-no-results hidden>No matching reference types. Clear the search to see all options.</p>
+        </details><p class="p10c2-help">Select any combination. Reference Pictures and Tech Pack are always available; a file is not required to save.</p>
+      </div>
+      <div class="p10c2-field" data-reference-custom>{{ reference_setup_form.custom_type.label_tag }}{{ reference_setup_form.custom_type }}</div>
+      <div class="p10c2-field p10c2-wide">{{ reference_setup_form.notes.label_tag }}{{ reference_setup_form.notes }}</div>
+    </div>
+    <button class="production-btn production-btn--primary" type="submit">Save Reference Instructions</button>
+    <div data-reference-errors role="alert"></div>
+  </form>
+  {% else %}
+    <p><strong>Reference types:</strong> {% for value,label in reference_type_labels %}{{ label }}{% if not forloop.last %}, {% endif %}{% empty %}Not selected{% endfor %}</p>
+    {% if order.reference_setup.custom_type %}<p><strong>Custom type:</strong> {{ order.reference_setup.custom_type }}</p>{% endif %}
+    <p><strong>Reference Notes and Instructions</strong></p><div class="p10c2-note">{{ order.reference_setup.notes|default:"No reference instructions recorded."|linebreaksbr }}</div>
+  {% endif %}
+  {% if can_manage_references %}
+  <details class="p10c2-add"><summary>Add Reference Files</summary>
+    <p>Upload up to six files at a time. Images: JPG, PNG or WEBP, up to 8 MiB each. Documents: PDF, DOCX, XLSX, TXT or CSV, up to 15 MiB each.</p>
+    <form action="{% url 'production_attachment_add' order.pk %}" method="post" enctype="multipart/form-data" data-reference-form>
+      {% csrf_token %}<input type="hidden" name="reference_action" value="upload">
+      <div class="p10c2-field"><label for="p10c2-files">Reference pictures, tech packs and documents</label><input id="p10c2-files" type="file" name="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.docx,.xlsx,.txt,.csv" required></div>
+      <div class="p10c2-fields">{% include "crm/partials/production_reference_fields.html" with reference_form=reference_file_form %}</div>
+      <button class="production-btn production-btn--primary" type="submit">Upload References</button><div data-reference-errors role="alert"></div>
+    </form>
+  </details>
+  <details class="p10c2-library" data-reference-library data-library-url="{% url 'production_detail' order.pk %}?production_panel=files&amp;reference_library=1">
+    <summary>Select Existing Customer Files</summary><p>Reuse a file without uploading another copy. Original document permissions still apply; financial documents are excluded.</p>
+    <div data-reference-library-body><p class="p10c2-help">Open this section to load permitted customer files.</p></div>
+  </details>
+  {% endif %}
+  <div class="production-doc-links">
+    <a href="{% url 'production_order_sheet_pdf' order.pk %}" class="production-doc-link">Order sheet PDF</a>
+    <a href="{% url 'production_packing_list_pdf' order.pk %}" class="production-doc-link">Packing list PDF</a>
+    {% if can_view_lifecycle_profit and order.costing_header %}<a href="{% url 'cost_sheet_detail' order.costing_header.pk %}" class="production-doc-link">Open costing #{{ order.costing_header.pk }}</a>
+    {% elif can_view_lifecycle_profit and cost_sheet_active %}<span class="production-doc-static">Legacy cost sheet v{{ cost_sheet_active.version_number }}</span>{% endif %}
+    {% for invoice in invoices %}<a href="{% url 'invoice_view' invoice.pk %}" class="production-doc-link">Invoice {{ invoice.invoice_number }}</a>{% endfor %}
+  </div>
+  <div class="p10c2-file-grid">
+    {% for item in reference_files %}
+    <article class="p10c2-file-card">
+      <div class="p10c2-file-heading">
+        {% if item.record.file %}{% if item.image %}<a href="{{ item.record.file.url }}" data-reference-preview target="_blank" rel="noopener"><img src="{{ item.record.file.url }}" loading="lazy" alt="{{ item.record.name|default:'Reference picture' }}"></a>{% else %}<a class="p10c2-document" href="{{ item.record.file.url }}" target="_blank" rel="noopener" aria-label="Download {{ item.record.name }}">Document</a>{% endif %}{% endif %}
+        <div><strong>{{ item.record.name|default:"Reference file" }}</strong><p>{{ item.category }}{% if item.meta.custom_type %} · {{ item.meta.custom_type }}{% endif %}</p><p>{{ item.record.created_at|date:"M j, Y H:i" }}{% if item.meta.source %} · Reused customer file{% endif %}</p>
+        {% if item.meta.customer_approved %}<span class="p10c2-approved">Customer approval recorded</span><p>{{ item.meta.approval_reference }}</p>{% else %}<span class="p10c2-unconfirmed">Customer approval not recorded</span>{% endif %}</div>
+      </div>
+      {% if item.meta.instructions %}<div class="p10c2-note">{{ item.meta.instructions|linebreaksbr }}</div>{% endif %}
+      <div class="p10c2-actions">{% if item.record.file %}<a class="production-btn production-btn--tiny" href="{{ item.record.file.url }}" target="_blank" rel="noopener">{% if item.image %}View Full Image{% else %}Download Document{% endif %}</a>{% endif %}
+      {% if can_manage_references %}<form action="{% url 'production_attachment_delete' order.pk item.record.pk %}" method="post">{% csrf_token %}<button type="submit" class="production-btn production-btn--tiny production-btn--danger" onclick="return confirm('Remove this attachment link? The stored file and its original source will be preserved.');">Remove Link</button></form>{% endif %}</div>
+      {% if can_manage_references %}<details><summary>Edit Reference Details</summary>
+        <form action="{% url 'production_attachment_add' order.pk %}" method="post" data-reference-form>{% csrf_token %}<input type="hidden" name="reference_action" value="update"><input type="hidden" name="reference_id" value="{{ item.record.pk }}"><input type="hidden" name="reference_revision" value="{{ item.revision }}">
+          <div class="p10c2-fields">{% include "crm/partials/production_reference_fields.html" with reference_form=item.form %}</div><button type="submit" class="production-btn production-btn--primary">Save Reference Details</button><div data-reference-errors role="alert"></div>
         </form>
-
-        <div class="production-doc-links">
-          <a href="{% url 'production_order_sheet_pdf' order.pk %}" class="production-doc-link">Order sheet PDF</a>
-          <a href="{% url 'production_packing_list_pdf' order.pk %}" class="production-doc-link">Packing list PDF</a>
-          {% if can_view_lifecycle_profit and order.costing_header %}
-            <a href="{% url 'cost_sheet_detail' order.costing_header.pk %}" class="production-doc-link">Open costing #{{ order.costing_header.pk }}</a>
-          {% elif can_view_lifecycle_profit and cost_sheet_active %}
-            <span class="production-doc-static">Legacy cost sheet v{{ cost_sheet_active.version_number }}</span>
-          {% endif %}
-          {% for invoice in invoices %}
-            <a href="{% url 'invoice_view' invoice.pk %}" class="production-doc-link">Invoice {{ invoice.invoice_number }}</a>
-          {% endfor %}
-        </div>
-
-        <div class="production-file-list">
-          {% if attachments %}
-            {% for att in attachments %}
-              <div class="production-file-row">
-                <div>
-                  {% if att.file %}
-                    <a href="{{ att.file.url }}" target="_blank" rel="noopener">{{ att.name|default:att.file.name }}</a>
-                  {% else %}
-                    <strong>{{ att.name|default:"Attachment file missing" }}</strong>
-                  {% endif %}
-                  <span>{{ att.created_at|date:"M j, Y H:i" }}</span>
-                </div>
-                <form action="{% url 'production_attachment_delete' order.pk att.pk %}" method="post">
-                  {% csrf_token %}
-                  <button type="submit" class="production-btn production-btn--tiny production-btn--danger" onclick="return confirm('Delete this file?');">Delete</button>
-                </form>
-              </div>
-            {% endfor %}
-          {% else %}
-            <div class="production-empty-inline">No files added yet.</div>
-          {% endif %}
-        </div>
-      </article>
-
-      {% include "crm/partials/product_reference_images.html" %}
-      {% include "crm/partials/production_progress_photos.html" %}
+      </details>{% endif %}
+    </article>
+    {% empty %}<p class="production-empty-inline">No additional reference files on this page. Existing style images and inherited references remain below.</p>{% endfor %}
+  </div>
+  {% if reference_previous_page or reference_next_page %}<nav class="p10c2-actions" aria-label="Reference file pages">{% if reference_previous_page %}<a data-production-load class="production-btn" href="{% url 'production_detail' order.pk %}?production_panel=files&amp;reference_page={{ reference_previous_page }}">Previous Files</a>{% endif %}<span>Page {{ reference_page }}</span>{% if reference_next_page %}<a data-production-load class="production-btn" href="{% url 'production_detail' order.pk %}?production_panel=files&amp;reference_page={{ reference_next_page }}">More Files</a>{% endif %}</nav>{% endif %}
+  {% if reference_images %}{% include "crm/partials/product_reference_images.html" %}{% endif %}
+</article>
+{% include "crm/partials/production_progress_photos.html" %}

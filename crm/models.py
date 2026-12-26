@@ -4732,6 +4732,8 @@ class ProductionOrder(models.Model):
     style_image = models.ImageField(
         upload_to="production_styles/", null=True, blank=True
     )
+    # Structured reference instructions; legacy style fields remain untouched.
+    reference_setup = models.JSONField(default=dict, blank=True)
 
     # style and work order details
     style_name = models.CharField(max_length=200, blank=True)
@@ -6570,6 +6572,8 @@ class ProductionOrderAttachment(models.Model):
     file = models.FileField(upload_to="production_attachments/")
     name = models.CharField(max_length=255, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    reference_metadata = models.JSONField(default=dict, blank=True)
+    reference_key = models.CharField(max_length=64, null=True, blank=True, unique=True)
 
     def __str__(self):
         return self.name or self.file.name

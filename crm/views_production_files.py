@@ -50,7 +50,8 @@ def _production_orders_for_file(path):
     return ProductionOrder.objects.filter(
         Q(style_image=path)
         | Q(pk__in=ProductionProgressPhoto.objects.filter(image=path).values("order_id"))
-        | Q(pk__in=ProductionOrderAttachment.objects.filter(file=path).values("order_id"))
+        # A reuse link must not grant access beyond the original file's scope.
+        | Q(pk__in=ProductionOrderAttachment.objects.filter(file=path).exclude(reference_metadata__has_key="source").values("order_id"))
         | Q(pk__in=ProductReferenceImage.objects.filter(image=path).values("production_order_id"))
         | Q(pk__in=LeadComment.objects.filter(attachment=path).values("production_id"))
     )
