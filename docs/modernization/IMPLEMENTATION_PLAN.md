@@ -25,3 +25,7 @@ Embedded collaboration/analysis fragment handlers are justified by bounded loadi
 
 ## Recovery / rollback plan
 A fresh preparation checkpoint was verified at /home/ec2-user/iconic_portal/backups/crm2-step10c1-preparation-20261226T003647Z, with byte-identical database recovery, 1102 code files and 676 reused media files verified. The baseline Step 10C checkpoint is server-local at /home/ec2-user/iconic_portal/backups/crm2-step10c-20261225T214501Z; recovery was byte-identical across 207 business tables with 676 media files verified. Preserve it and existing backups. Staging has its own pre-change database copy and source checkpoint. Before any future approved production deployment, create a fresh checkpoint, verify migration compatibility and rehearse code/static rollback. Never overwrite live business records or restore production database without separate authorization. No production restart or AWS resource modification is needed for this project.
+
+## Subsequent Step 10C.2 requirements
+
+The plan above records the original Step 10C.1 staging scope. The CEO's December 26, 2026 additions for Step 10C.2, sections 12–16, are recorded in [Production reference requirements](STEP_10C2_REQUIREMENTS.md). They cover the searchable multi-select reference types, independent notes/custom types, reuse of authorized customer files, customer-approved references, per-file instructions, compact thumbnails and preservation/security tests. Include them in Step 10C.2 visual review and deployment approval; recording these requirements does not implement or deploy them.
