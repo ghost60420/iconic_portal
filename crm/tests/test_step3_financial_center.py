@@ -46,10 +46,12 @@ class FinancialCenterStep3Tests(TestCase):
             counts.append(len(queries))
         return counts
 
-    def test_eight_actions_and_existing_permission_filtered_navigation(self):
+    def test_current_actions_and_existing_permission_filtered_navigation(self):
         prepare_prospective_canadian_banks(actor=self.ceo,dry_run=False)
         response=self.client.get(reverse('finance_operations_center'))
-        self.assertEqual(len(response.context['primary_actions']),8)
+        self.assertEqual([a['key'] for a in response.context['primary_actions']],
+            ['receive', 'supplier', 'expense', 'bank', 'payroll', 'approvals',
+             'reports', 'outstanding', 'transfer', 'opening'])
         self.assertContains(response,'RBC Royal Bank');self.assertContains(response,'GL1021');self.assertContains(response,'GL1022')
         self.assertContains(response,'Inactive — verification required');self.assertNotContains(response,'Bank Ledger Balance')
         self.assertEqual([r['currency'] for r in response.context['currency_rows']],['CAD','USD','BDT'])
@@ -62,7 +64,9 @@ class FinancialCenterStep3Tests(TestCase):
                     self.assertEqual(target.status_code,200,action)
         self.client.force_login(self.finance)
         response=self.client.get(reverse('finance_operations_center'))
-        self.assertEqual(len(response.context['primary_actions']),8)
+        self.assertEqual([a['key'] for a in response.context['primary_actions']],
+            ['receive', 'supplier', 'expense', 'bank', 'payroll', 'approvals',
+             'reports', 'outstanding', 'transfer', 'opening'])
         self.client.force_login(self.sales)
         response=self.client.get(reverse('finance_operations_center'))
         self.assertEqual([r['key'] for r in response.context['primary_actions']],['receive'])

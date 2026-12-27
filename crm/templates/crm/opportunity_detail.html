@@ -41,7 +41,7 @@
           {% if lead and lead.priority %}{{ lead.priority }} priority{% else %}Priority not set{% endif %}
         </span>
         <span class="opp-badge">
-          {% if lead %}{{ lead|canonical_lead_owner }}{% else %}Unassigned{% endif %}
+          {{ lead_owner_display }}
         </span>
       </div>
     </div>

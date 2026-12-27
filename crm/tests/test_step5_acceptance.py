@@ -128,7 +128,12 @@ class Step5ProductionLoadingTests(TestCase):
             for name in expected_names:
                 self.assertContains(response, name)
             if role == 'ceo':
-                self.assertContains(response, 'Synthetic production note 0')
+                # Step 10C.2 keeps the single shared note feed in the expanded
+                # initial right-hand rail, not duplicated in optional history.
+                self.assertNotContains(response, 'Synthetic production note 0')
+                initial = self.measure(role)
+                self.assertContains(initial, 'Synthetic production note 0', count=1)
+                self.assertContains(initial, 'data-m10-inline="true"', count=1)
             self.assertEqual(list(CRMAuditLog.objects.values()), original_rows)
 
         # The existing twelve-entry timeline limit must bound both SQL and output.

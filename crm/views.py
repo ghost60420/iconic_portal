@@ -4135,7 +4135,21 @@ def opportunity_detail(request, pk):
     from django.db.models.functions import Cast, Coalesce
     from crm.services.production_approval import APPROVAL_FIELD
     from crm.services.workflow_visibility import workflow_display_annotations
+    from crm.services.employee_identity import build_employee_identity_index
     read_panels = request.method == "GET"
+    # Preserve the canonical legacy-owner resolver without a second cold SELECT.
+    # Only the missing-profile path needs these existing minimal identity rows.
+    owner_profiles = EmployeeProfile.objects.select_related("user").only(
+        "id", "user_id", "employee_id", "display_name", "aliases",
+        "user__username", "user__first_name", "user__last_name",
+    )
+    owner_rows = models.Case(
+        models.When(
+            Q(lead__isnull=False, lead__assigned_to__employee_profile__isnull=True),
+            then=display_rows_subquery(owner_profiles),
+        ),
+        default=models.Value(None), output_field=models.JSONField(),
+    )
     internal = can_view_lifecycle_profit(request.user)
     parent = Opportunity(pk=OuterRef("pk"), lead_id=OuterRef("lead_id"))
     parent._state.fields_cache["lead"] = Lead(pk=OuterRef("lead_id"))
@@ -4200,7 +4214,7 @@ def opportunity_detail(request, pk):
                 )),
             ),
             request.user,
-        ).annotate(**({**{"_display_" + key: display_rows_subquery(query) for key, query in panels.items()}, **workflow_display_annotations(), **initial_chatter_annotations(request.user, "opportunity"), **{f"linked_{key}": Exists(query) for key, (_, query) in _opportunity_linked_relationships().items()}} if read_panels else {})),
+        ).annotate(**({**{"_display_" + key: display_rows_subquery(query) for key, query in panels.items()}, "_display_owner_profiles": owner_rows, **workflow_display_annotations(), **initial_chatter_annotations(request.user, "opportunity"), **{f"linked_{key}": Exists(query) for key, (_, query) in _opportunity_linked_relationships().items()}} if read_panels else {})),
         pk=pk,
     )
     remember_permitted_record(request, "opportunity", opportunity, is_favorite=opportunity._current_user_favorite)
@@ -4768,8 +4782,14 @@ def opportunity_detail(request, pk):
         )
         workflow_visibility["workflow_order_summary"] = workflow_order_summary
 
+    owner_index = None
+    if read_panels and opportunity._display_owner_profiles is not None:
+        owner_index = build_employee_identity_index(
+            display_rows(opportunity._display_owner_profiles, EmployeeProfile)
+        )
     context = {
         "opportunity": opportunity,
+        "lead_owner_display": resolve_lead_owner(lead, index=owner_index)["canonical_name"] if lead else "Unassigned",
         "lead": lead,
         "customer": customer,
         "reference_images": reference_images,
