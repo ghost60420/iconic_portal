@@ -287,3 +287,17 @@
  }
  html[data-theme] body .crm-wrapper .lead-lifecycle-banner a { text-decoration:underline; }
 }
+
+/* Planning forms use the same readable surfaces as the selected theme. */
+@media screen {
+  html[data-theme] body .crm-wrapper .quick-timeline-form {
+    background: var(--theme-soft) !important;
+    color: var(--theme-text) !important;
+    border-color: var(--theme-border) !important;
+  }
+  html[data-theme] body .crm-wrapper .quick-timeline-currency {
+    background: var(--theme-amber-bg) !important;
+    color: var(--theme-amber) !important;
+    border-color: var(--theme-amber) !important;
+  }
+}
