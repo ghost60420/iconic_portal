@@ -274,3 +274,16 @@
   color:var(--theme-text)!important;
  }
 }
+
+/* Lifecycle state retains its existing green meaning in every theme. */
+@media screen {
+ html[data-theme] body .crm-wrapper .lead-lifecycle-banner {
+  background:var(--theme-green-bg)!important;
+  color:var(--theme-green)!important;
+  border-color:var(--theme-green)!important;
+ }
+ html[data-theme] body .crm-wrapper .lead-lifecycle-banner :is(small,a,strong,span) {
+  color:inherit!important;
+ }
+ html[data-theme] body .crm-wrapper .lead-lifecycle-banner a { text-decoration:underline; }
+}
