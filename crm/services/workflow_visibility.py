@@ -21,6 +21,9 @@ LIFECYCLE_SELECT_RELATED = (
     "invoice__quick_costing",
     "invoice__customer",
     "production_order",
+    "production_order__customer",
+    "production_order__product",
+    "production_order__costing_header",
     "shipping_record",
     "shipping_record__order",
 )
@@ -252,7 +255,10 @@ def workflow_lifecycle_annotations(*, actuals=False):
     from crm.models import ActualCostEntry, CostingLineItem
     from django.db.models import Sum
     shipments = Shipment.objects.filter(order_id=OuterRef("production_order_id")).select_related("order", "opportunity", "customer").order_by("-ship_date", "-created_at", "-id")[:1]
-    values = {"_display_shipments": display_rows_subquery(shipments)}
+    invoices = Invoice.objects.filter(order_id=OuterRef("production_order_id")).select_related(
+        "customer", "order", "costing_header").order_by("-created_at", "-id")[:1]
+    values = {"_display_shipments": display_rows_subquery(shipments),
+              "_display_production_invoice": display_rows_subquery(invoices)}
     if actuals:
         for link in ("costing", "quotation"):
             values[f"_display_{link}_lines"] = display_rows_subquery(CostingLineItem.objects.filter(costing_id=OuterRef(f"{link}_id")))
@@ -277,6 +283,7 @@ def prepare_workflow_lifecycle(lifecycle):
         return
     order = lifecycle.production_order
     order._workflow_shipment = lifecycle._display_shipments
+    order._workflow_invoice = lifecycle._display_production_invoice
     cached = getattr(order, "_prefetched_objects_cache", {})
     cached["shipments"] = display_rows(lifecycle._display_shipments, Shipment)
     if hasattr(lifecycle, "_display_actual_total"):
@@ -403,7 +410,8 @@ def _hydrate_links(
         opportunity = opportunity or getattr(shipment, "opportunity", None)
 
     if lead and not opportunity:
-        opportunity = _first_or_none(lead.opportunities.order_by("-created_date", "-id"))
+        opportunity = _display_first(lead, "_workflow_opportunity", Opportunity,
+            lambda: lead.opportunities.order_by("-created_date", "-id"))
     # Invoice detail already has the linked records. One indexed lookup avoids
     # separate count and empty-relation queries; other screens retain their path.
     relationships = relationship_summary

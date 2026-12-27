@@ -1171,7 +1171,7 @@
   </div>
   {% endif %}
 
-  <div class="card costing-documents-card">
+  <div class="card costing-documents-card" id="costing-documents">
     <div class="costing-section-head">
       <div>
         <div class="card-title">Documents and exports</div>
@@ -1212,6 +1212,13 @@
       </ul>
     {% else %}
       <div class="muted costing-empty-documents">No costing documents uploaded yet.</div>
+    {% endif %}
+    {% if documents_page and documents_page > 1 or documents_more %}
+      <nav class="costing-doc-actions" aria-label="Costing document pages">
+        {% if documents_page > 1 %}<a class="btnx" href="?documents_page={{ documents_page|add:'-1' }}#costing-documents">Previous documents</a>{% endif %}
+        <span class="muted">Page {{ documents_page }}</span>
+        {% if documents_more %}<a class="btnx" href="?documents_page={{ documents_page|add:'1' }}#costing-documents">Next documents</a>{% endif %}
+      </nav>
     {% endif %}
   </div>
 

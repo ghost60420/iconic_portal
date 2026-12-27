@@ -72,22 +72,8 @@ def collaboration_panel(request,kind,pk):
             from crm.services.collaboration import customer_documents, customer_journey
             rows, more = customer_documents(request.user,record,category,page) if filter_name=='library' else customer_journey(request.user,record,page)
             return render(request,'crm/modernization/_customer_records.html',{'rows':rows,'filter':filter_name,'next_page':page+1 if more else None,'page':page,'category':category,'categories':CATEGORIES,'record':record})
-        notes=list(qs[(page-1)*20:page*20+1]);more=len(notes)>20;notes=notes[:20]
-        for note in notes:
-            # Never quote confidential parent text through an older mixed thread.
-            if note.reply_to_id and note.reply_to.document_category=='finance' and (not can_view_sensitive_financials(request.user) or note.reply_to.financial_side not in accessible_financial_sides(request.user)):
-                note.reply_to=None
-            note.file_label=Path(note.attachment.name).name if note.attachment else ''
-            note.preview_image=Path(note.file_label).suffix.lower() in ('.jpg','.jpeg','.png','.webp')
-            note.source_kind=next((source for source in ('production','opportunity','lead','customer','quotation','quick_quotation') if getattr(note,source+'_id')),kind)
-            source_id=getattr(note,note.source_kind+'_id') or record.pk
-            note.reply_url=reverse('collaboration_panel',args=[note.source_kind,source_id])
-            note.source_label={'quick_quotation':'Quick Quotation'}.get(note.source_kind,note.source_kind.title())
-            routes={'lead':'lead_detail','opportunity':'opportunity_detail','production':'production_detail','customer':'customer_detail','quotation':'cost_sheet_detail','quick_quotation':'quick_costing_detail'}
-            note.source_url=reverse(routes[note.source_kind],args=[source_id])
-        legacy_routes={'lead':'lead_detail','opportunity':'opportunity_detail','production':'production_detail'}
-        legacy_url=reverse(legacy_routes[kind],args=[record.pk]) if kind in legacy_routes else ''
-        if kind=='opportunity' and not record.lead_id:
-            legacy_url=''  # The original opportunity note handler requires a linked lead.
-        return render(request,'crm/modernization/_collaboration.html',{'kind':kind,'record':record,'notes':notes,'next_page':page+1 if more else None,'previous_page':page-1 if page>1 else None,'page':page,'filter':filter_name,'category':category,'categories':[x for x in CATEGORIES if x!='finance' or can_view_sensitive_financials(request.user)],'can_write':can_write(request.user),'financial_sides':sorted(accessible_financial_sides(request.user)) if can_view_sensitive_financials(request.user) else [],'submission_token':uuid.uuid4(),'legacy_note_url':legacy_url,'collaboration_url':reverse('collaboration_panel',args=[kind,record.pk])})
+        from crm.services.collaboration import collaboration_context
+        notes=list(qs[(page-1)*20:page*20+1])
+        context=collaboration_context(request.user,kind,record,notes,page=page,filter_name=filter_name,category=category)
+        return render(request,'crm/modernization/_collaboration.html',context)
     except ValidationError as exc:return HttpResponseBadRequest('; '.join(exc.messages))

@@ -594,6 +594,9 @@ def _log_lead_workflow_note(lead, user, description):
 
 
 def _lead_linked_record_labels(lead):
+    if hasattr(lead, "_display_linked_0"):
+        from crm.services.lead_detail_display import linked_queries
+        return [label for index, label in enumerate(linked_queries()) if getattr(lead, f"_display_linked_{index}")]
     labels = []
     if lead.opportunities.exists():
         labels.append("opportunities")
@@ -3398,6 +3401,20 @@ def _production_lifecycle_banner(shipments):
 
 
 def _lead_detail_impl(request, pk):
+    read_panels = request.method == "GET"
+    if read_panels:
+        from crm.services import lead_detail_display
+        from crm.services.collaboration import initial_chatter_annotations
+        try:
+            lead_history_pages = lead_detail_display.history_pages(request)
+        except ValidationError as exc:
+            return HttpResponse('; '.join(exc.messages), status=400)
+        display_annotations, display_panels = lead_detail_display.display_annotations(request.user, lead_history_pages)
+        display_annotations.update(initial_chatter_annotations(request.user, "lead"))
+
+    def panel(name):
+        return lead_detail_display.panel(lead, display_panels, name)
+
     def _safe_fetch(fetcher, fallback, label: str):
         try:
             return fetcher()
@@ -3407,7 +3424,8 @@ def _lead_detail_impl(request, pk):
 
     def _load_visible_lead():
         return scope_sales_lead_queue(
-            Lead.objects.select_related("assigned_to"),
+            Lead.objects.select_related("assigned_to", "assigned_to__employee_profile", "customer").annotate(**display_annotations)
+            if read_panels else Lead.objects.select_related("assigned_to"),
             request.user,
         ).filter(pk=pk).first()
 
@@ -3431,20 +3449,28 @@ def _lead_detail_impl(request, pk):
     ):
         return HttpResponseForbidden("Claim this lead before updating it.")
 
-    opportunities = _safe_fetch(
+    if read_panels:
+        remember_permitted_record(request, "lead", lead, is_favorite=lead._current_user_favorite)
+        request._crm_record_timeline = ("leads", str(lead.pk), panel("timeline"))
+        lead_detail_display.attach_contacts(lead, display_panels)
+
+    opportunities = panel("opportunities") if read_panels else _safe_fetch(
         lambda: lead.opportunities.all().order_by("-created_date", "-id"),
         [],
         "opportunities",
     )
     if not isinstance(opportunities, list):
         opportunities = list(opportunities)
-    comments = _safe_fetch(lambda: _chatter_for_lead(lead, request.user), [], "comments")
-    tasks = _safe_fetch(lambda: lead.tasks.all(), [], "tasks")
-    activities = _safe_fetch(lambda: lead.activities.all(), [], "activities")
+    comments = lead_detail_display.ChatterCount(lead._compact_chatter_count if lead._compact_chatter_allowed else 0) if read_panels else _safe_fetch(lambda: _chatter_for_lead(lead, request.user), [], "comments")
+    tasks = panel("tasks") if read_panels else _safe_fetch(lambda: lead.tasks.all(), [], "tasks")
+    activities = panel("activities") if read_panels else _safe_fetch(lambda: lead.activities.all(), [], "activities")
 
     customer = lead.customer if lead.customer_id else None
 
-    agents = _safe_fetch(lambda: list(AIAgent.objects.all()), [], "agents")
+    # The current template uses the deterministic read-only summary, not the
+    # retired chat-agent selector or conversation history. POST AI handlers keep
+    # their existing lookup path; GET does not load unused unbounded messages.
+    agents = [] if read_panels else _safe_fetch(lambda: list(AIAgent.objects.all()), [], "agents")
     selected_agent = None
     chat_messages = []
 
@@ -3454,7 +3480,7 @@ def _lead_detail_impl(request, pk):
     budget_raw = getattr(lead, "budget", None)
     budget_cad = _to_decimal(budget_raw)
 
-    cad_to_bdt = _get_latest_cad_to_bdt_rate()
+    cad_to_bdt = _to_decimal(lead._display_cad_to_bdt) if read_panels else _get_latest_cad_to_bdt_rate()
     budget_bdt = Decimal("0")
     if cad_to_bdt and cad_to_bdt > 0 and budget_cad and budget_cad > 0:
         budget_bdt = (budget_cad * cad_to_bdt).quantize(Decimal("0.01"))
@@ -3803,7 +3829,10 @@ def _lead_detail_impl(request, pk):
     # -------------------------
     # GET: load latest conversation messages
     # -------------------------
-    if request.method != "POST":
+    if read_panels:
+        selected_agent = None
+        chat_messages = []
+    elif request.method != "POST":
         if agents:
             selected_agent = agents[0]
             conversation = (
@@ -3815,7 +3844,7 @@ def _lead_detail_impl(request, pk):
                 chat_messages = conversation.messages.order_by("created_at")
 
     # upcoming events for this lead
-    upcoming_events = _safe_fetch(
+    upcoming_events = panel("events") if read_panels else _safe_fetch(
         lambda: Event.objects.filter(lead=lead, start_datetime__gte=timezone.now()).order_by("start_datetime")[:5],
         [],
         "upcoming_events",
@@ -3835,17 +3864,17 @@ def _lead_detail_impl(request, pk):
     def _build_iconic_ai_brain_context():
         from .ai.lead_brain import build_iconic_ai_brain
 
-        latest_insights = _safe_fetch(
+        latest_insights = panel("insights") if read_panels else _safe_fetch(
             lambda: list(lead.ai_insights.all()[:1]),
             [],
             "iconic_ai_brain_insights",
         )
         return build_iconic_ai_brain(
             lead=lead,
-            opportunities=opportunities,
+            opportunities=lead_detail_display.ChatterCount(lead._display_count_opportunities) if read_panels else opportunities,
             comments=comments,
-            tasks=tasks,
-            activities=activities,
+            tasks=lead_detail_display.ChatterCount(lead._display_count_tasks) if read_panels else tasks,
+            activities=panel("recent_activities") if read_panels else activities,
             insights=latest_insights,
         )
 
@@ -3855,7 +3884,7 @@ def _lead_detail_impl(request, pk):
         logger.exception("lead_detail: failed to load iconic_ai_brain")
         iconic_ai_brain = {}
 
-    reference_images = list(reference_images_for_lead(lead))
+    reference_images = panel("images") if read_panels else list(reference_images_for_lead(lead))
     primary_reference_image = reference_images[0] if reference_images else None
     reference_images_by_slot = {image.slot: image for image in reference_images}
     reference_image_slots = [
@@ -3866,6 +3895,7 @@ def _lead_detail_impl(request, pk):
         "lead",
         user=request.user,
         lead=lead,
+        **(lead_detail_display.workflow_inputs(lead, display_panels, opportunities) if read_panels else {}),
     )
 
     context = {
@@ -3896,10 +3926,14 @@ def _lead_detail_impl(request, pk):
         "can_release_lead": can_release_sales_lead(request.user, lead),
         "can_edit_lead": can_manage_all_sales_records(request.user) or lead.assigned_to_id == request.user.pk,
         "lead_can_hard_delete": not _lead_linked_record_labels(lead),
-        "lead_lifecycle_banner": _lead_lifecycle_banner(lead, opportunities),
+        "lead_lifecycle_banner": _lead_lifecycle_banner(lead, panel("latest_opportunity") if read_panels else opportunities),
         **workflow_visibility,
     }
 
+    if read_panels:
+        from crm.services.collaboration import attach_initial_chatter
+        context['lead_history_pages'] = lead_detail_display.history_context(request, lead, lead_history_pages)
+        attach_initial_chatter(request, "lead", lead, context)
     return render(request, "crm/lead_detail.html", context)
 
 
@@ -4094,6 +4128,7 @@ def _opportunity_costing_status(advanced_count, quick_count):
 
 def opportunity_detail(request, pk):
     from crm.services.platform_tools import display_rows, display_rows_subquery
+    from crm.services.collaboration import initial_chatter_annotations, attach_initial_chatter
     from crm.models import CostingLineItem
     from django.contrib.contenttypes.models import ContentType
     from django.db.models import CharField
@@ -4136,7 +4171,7 @@ def opportunity_detail(request, pk):
             "author_user__id", "author_user__username", "author_user__first_name", "author_user__last_name",
             "author_user__employee_profile__id", "author_user__employee_profile__user_id",
             "author_user__employee_profile__display_name", "author_user__employee_profile__profile_photo", "author_user__employee_profile__position",
-        ),
+        )[:20],
         "activities": LeadActivity.objects.filter(lead_id=OuterRef("lead_id")).order_by("-created_at")[:8],
         "agents": AIAgent.objects.all(),
         "shipments": Shipment.objects.filter(opportunity_id=OuterRef("pk")).select_related("order", "customer").order_by("-ship_date", "-created_at"),
@@ -4165,7 +4200,7 @@ def opportunity_detail(request, pk):
                 )),
             ),
             request.user,
-        ).annotate(**({**{"_display_" + key: display_rows_subquery(query) for key, query in panels.items()}, **workflow_display_annotations(), **{f"linked_{key}": Exists(query) for key, (_, query) in _opportunity_linked_relationships().items()}} if read_panels else {})),
+        ).annotate(**({**{"_display_" + key: display_rows_subquery(query) for key, query in panels.items()}, **workflow_display_annotations(), **initial_chatter_annotations(request.user, "opportunity"), **{f"linked_{key}": Exists(query) for key, (_, query) in _opportunity_linked_relationships().items()}} if read_panels else {})),
         pk=pk,
     )
     remember_permitted_record(request, "opportunity", opportunity, is_favorite=opportunity._current_user_favorite)
@@ -4801,6 +4836,7 @@ def opportunity_detail(request, pk):
         **workflow_visibility,
     }
 
+    attach_initial_chatter(request, "opportunity", opportunity, context)
     return render(request, "crm/opportunity_detail.html", context)
 
 # CUSTOMERS AND CUSTOMER AI
@@ -5259,6 +5295,16 @@ def customer_ai_focus(request):
 
 
 def customer_detail(request, pk):
+    if request.method == "GET":
+        from crm.services.customer_detail_display import customer_detail_context
+        from crm.services.collaboration import attach_initial_chatter
+        try:
+            context = customer_detail_context(request, pk)
+        except ValidationError as exc:
+            return HttpResponse("; ".join(exc.messages), status=400)
+        attach_initial_chatter(request, "customer", context["customer"], context)
+        return render(request, "crm/customer_detail.html", context)
+
     customer = get_object_or_404(Customer, pk=pk)
     can_view_internal_financials = can_view_lifecycle_profit(request.user)
     leads = customer.leads.all().order_by("-created_date", "-id")
@@ -10006,6 +10052,7 @@ def production_edit(request, pk):
 
 def production_detail(request, pk):
     from crm.services.restricted_production import is_restricted_production_user
+    from crm.services.collaboration import initial_chatter_annotations, attach_initial_chatter
     if is_restricted_production_user(request.user):
         from crm.services.restricted_production_views import restricted_production_detail
         if request.method in {"GET", "HEAD"} and request.GET.get("production_panel"):
@@ -10098,6 +10145,8 @@ def production_detail(request, pk):
         "_current_user_favorite": Exists(FavoriteRecord.objects.filter(user_id=request.user.pk,
             content_type__app_label="crm", content_type__model="productionorder", object_id=OuterRef("pk"))),
     }
+    if read_panel == "":
+        marks.update(initial_chatter_annotations(request.user, "production"))
     if read_panel == "workflow":
         from crm.services.workflow_visibility import workflow_relationship_annotations, workflow_display_annotations
         marks.update(workflow_relationship_annotations("opportunity_id"))
@@ -10656,6 +10705,8 @@ def production_detail(request, pk):
         if read_panel == "activity":
             request._crm_record_timeline = ("production", str(order.pk), context["record_audit_history"])
         return HttpResponse(render_to_string("crm/partials/production_sections/" + read_panel + ".html", context))
+    if read_panel == "":
+        attach_initial_chatter(request, "production", order, context)
     return render(request, "crm/production_detail.html", context)
 
 

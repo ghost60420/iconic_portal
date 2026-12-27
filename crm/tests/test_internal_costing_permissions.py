@@ -181,8 +181,16 @@ class InternalCostingPermissionTests(TestCase):
             self.assertContains(reports_response, "Margin report CSV")
             production_response = self.client.get(reverse("production_detail", args=[self.production_order.pk]))
             self.assertEqual(production_response.status_code, 200)
-            self.assertContains(production_response, "Automatic Profit Tracker")
-            self.assertContains(production_response, "Restricted sewing actual")
+            # Step 5 moved detailed costing into the existing on-demand section.
+            # Check both the bounded initial page and authorized detail request.
+            self.assertNotContains(production_response, "Automatic Profit Tracker")
+            costing_response = self.client.get(
+                reverse("production_detail", args=[self.production_order.pk]),
+                {"production_panel": "costing"},
+            )
+            self.assertEqual(costing_response.status_code, 200)
+            self.assertContains(costing_response, "Automatic Profit Tracker")
+            self.assertContains(costing_response, "Restricted sewing actual")
             self.client.logout()
 
     def test_restricted_user_gets_403_for_costing_urls(self):
@@ -275,7 +283,13 @@ class InternalCostingPermissionTests(TestCase):
 
         detail_response = self.client.get(reverse("production_detail", args=[self.production_order.pk]))
         self.assertEqual(detail_response.status_code, 200)
-        self.assertContains(detail_response, "Restricted Section")
+        # A hidden placeholder is not an authorization check: the on-demand
+        # request itself must reject this user before returning financial data.
+        costing_response = self.client.get(
+            reverse("production_detail", args=[self.production_order.pk]),
+            {"production_panel": "costing"},
+        )
+        self.assertEqual(costing_response.status_code, 403)
         self.assertNotContains(detail_response, "Automatic Profit Tracker")
         self.assertNotContains(detail_response, "Sewing Cost")
         self.assertNotContains(detail_response, "Restricted sewing actual")

@@ -19,8 +19,8 @@
         </div>
         <div class="customer-hero-badges">
           <span class="customer-status {{ customer_status_key }}">{{ customer_status_label }}</span>
-          <span class="customer-pill">Active opps {{ active_opps|length }}</span>
-          <span class="customer-pill">Production {{ production_active|length }}</span>
+          <span class="customer-pill">Active opps {% if customer_counts %}{{ customer_counts.active }}{% else %}{{ active_opps|length }}{% endif %}</span>
+          <span class="customer-pill">Production {% if customer_counts %}{{ customer_counts.production_active }}{% else %}{{ production_active|length }}{% endif %}</span>
         </div>
       </div>
     </div>
@@ -44,8 +44,8 @@
   <section class="customer-summary-grid" aria-label="Account summary">
     <article class="customer-summary-card">
       <span>Total opportunities</span>
-      <strong>{{ opportunities|length }}</strong>
-      <small>{{ active_opps|length }} active opportunities</small>
+      <strong>{% if customer_counts %}{{ customer_counts.opportunities }}{% else %}{{ opportunities|length }}{% endif %}</strong>
+      <small>{% if customer_counts %}{{ customer_counts.active }}{% else %}{{ active_opps|length }}{% endif %} active opportunities</small>
     </article>
     <article class="customer-summary-card">
       <span>Accounting revenue</span>
@@ -54,12 +54,12 @@
     </article>
     <article class="customer-summary-card">
       <span>Active production</span>
-      <strong>{{ production_active|length }}</strong>
-      <small>{{ production_completed|length }} completed orders</small>
+      <strong>{% if customer_counts %}{{ customer_counts.production_active }}{% else %}{{ production_active|length }}{% endif %}</strong>
+      <small>{% if customer_counts %}{{ customer_counts.production_completed }}{% else %}{{ production_completed|length }}{% endif %} completed orders</small>
     </article>
     <article class="customer-summary-card">
       <span>Unpaid invoices</span>
-      <strong>{{ unpaid_invoices|length }}</strong>
+      <strong>{% if customer_counts %}{{ customer_counts.unpaid }}{% else %}{{ unpaid_invoices|length }}{% endif %}</strong>
       <small>{% for row in invoice_currency_rows %}{{ row.outstanding|finance_money:row.currency }}{% if not forloop.last %} · {% endif %}{% empty %}No outstanding balance{% endfor %}</small>
     </article>
     <article class="customer-summary-card">
@@ -141,7 +141,7 @@
       <article class="customer-card">
         <div class="customer-section-head">
           <div>
-            <h2>Lead history</h2>
+            <h2 id="customer-history-leads">Lead history</h2>
             <p>All leads linked to this client, including converted, closed, and archived records.</p>
           </div>
         </div>
@@ -178,12 +178,21 @@
             <span>Converted and closed leads will remain visible here.</span>
           </div>
         {% endif %}
+        {% with pager=customer_history_pages.leads %}
+        {% if pager.previous_url or pager.next_url %}
+          <nav class="customer-hero-actions" aria-label="Lead history pages">
+            <span class="customer-muted">Page {{ pager.page }} · {{ pager.total }} records</span>
+            {% if pager.previous_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.previous_url }}">Previous</a>{% endif %}
+            {% if pager.next_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.next_url }}">Next</a>{% endif %}
+          </nav>
+        {% endif %}
+        {% endwith %}
       </article>
 
       <article class="customer-card">
         <div class="customer-section-head">
           <div>
-            <h2>Opportunity history</h2>
+            <h2 id="customer-history-opportunities">Opportunity history</h2>
             <p>Related sales opportunities, sales value, status, and next follow up.</p>
           </div>
           <a href="{% url 'add_opportunity' %}?customer={{ customer.id }}" class="customer-btn customer-btn--tiny customer-btn--primary">Create Opportunity</a>
@@ -224,12 +233,21 @@
             <span>Create an opportunity when this account has a new inquiry or repeat order.</span>
           </div>
         {% endif %}
+        {% with pager=customer_history_pages.opportunities %}
+        {% if pager.previous_url or pager.next_url %}
+          <nav class="customer-hero-actions" aria-label="Opportunity history pages">
+            <span class="customer-muted">Page {{ pager.page }} · {{ pager.total }} records</span>
+            {% if pager.previous_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.previous_url }}">Previous</a>{% endif %}
+            {% if pager.next_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.next_url }}">Next</a>{% endif %}
+          </nav>
+        {% endif %}
+        {% endwith %}
       </article>
 
       <article class="customer-card">
         <div class="customer-section-head">
           <div>
-            <h2>Production order history</h2>
+            <h2 id="customer-history-production">Production order history</h2>
             <p>Linked active and completed production orders for this account.</p>
           </div>
           <a href="{% url 'production_list' %}?q={{ customer_display_name|urlencode }}&status=active" class="customer-btn customer-btn--tiny customer-btn--ghost">View Production</a>
@@ -277,12 +295,21 @@
             <span>Production orders will appear here after an opportunity is moved into production.</span>
           </div>
         {% endif %}
+        {% with pager=customer_history_pages.production %}
+        {% if pager.previous_url or pager.next_url %}
+          <nav class="customer-hero-actions" aria-label="Production order history pages">
+            <span class="customer-muted">Page {{ pager.page }} · {{ pager.total }} records</span>
+            {% if pager.previous_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.previous_url }}">Previous</a>{% endif %}
+            {% if pager.next_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.next_url }}">Next</a>{% endif %}
+          </nav>
+        {% endif %}
+        {% endwith %}
       </article>
 
       <article class="customer-card">
         <div class="customer-section-head">
           <div>
-            <h2>Invoice history</h2>
+            <h2 id="customer-history-invoices">Invoice history</h2>
             <p>Invoice status, balances, and quick links for finance follow up.</p>
           </div>
           <a href="{% url 'invoice_list' %}" class="customer-btn customer-btn--tiny customer-btn--ghost">View Invoices</a>
@@ -322,12 +349,21 @@
             <span>Invoices linked to this account or its production orders will show here.</span>
           </div>
         {% endif %}
+        {% with pager=customer_history_pages.invoices %}
+        {% if pager.previous_url or pager.next_url %}
+          <nav class="customer-hero-actions" aria-label="Invoice history pages">
+            <span class="customer-muted">Page {{ pager.page }} · {{ pager.total }} records</span>
+            {% if pager.previous_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.previous_url }}">Previous</a>{% endif %}
+            {% if pager.next_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.next_url }}">Next</a>{% endif %}
+          </nav>
+        {% endif %}
+        {% endwith %}
       </article>
 
       <article class="customer-card">
         <div class="customer-section-head">
           <div>
-            <h2>Shipment history</h2>
+            <h2 id="customer-history-shipments">Shipment history</h2>
             <p>Linked shipments remain visible after delivery and production completion.</p>
           </div>
         </div>
@@ -364,12 +400,21 @@
             <span>Delivered shipments will remain visible here.</span>
           </div>
         {% endif %}
+        {% with pager=customer_history_pages.shipments %}
+        {% if pager.previous_url or pager.next_url %}
+          <nav class="customer-hero-actions" aria-label="Shipment history pages">
+            <span class="customer-muted">Page {{ pager.page }} · {{ pager.total }} records</span>
+            {% if pager.previous_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.previous_url }}">Previous</a>{% endif %}
+            {% if pager.next_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.next_url }}">Next</a>{% endif %}
+          </nav>
+        {% endif %}
+        {% endwith %}
       </article>
 
       <article class="customer-card">
         <div class="customer-section-head">
           <div>
-            <h2>Payment history</h2>
+            <h2 id="customer-history-payments">Payment history</h2>
             <p>Recorded invoice payments linked to this client.</p>
           </div>
         </div>
@@ -406,6 +451,15 @@
             <span>Payments will appear here after invoice receipt entries are recorded.</span>
           </div>
         {% endif %}
+        {% with pager=customer_history_pages.payments %}
+        {% if pager.previous_url or pager.next_url %}
+          <nav class="customer-hero-actions" aria-label="Payment history pages">
+            <span class="customer-muted">Page {{ pager.page }} · {{ pager.total }} records</span>
+            {% if pager.previous_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.previous_url }}">Previous</a>{% endif %}
+            {% if pager.next_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.next_url }}">Next</a>{% endif %}
+          </nav>
+        {% endif %}
+        {% endwith %}
       </article>
     </div>
 
@@ -413,7 +467,7 @@
       <article class="customer-card" id="customer-notes">
         <div class="customer-section-head">
           <div>
-            <h2>Activity and notes</h2>
+            <h2 id="customer-history-notes">Activity and notes</h2>
             <p>Account notes, communication history, and recent updates.</p>
           </div>
         </div>
@@ -445,12 +499,21 @@
           <textarea name="note_content" rows="3" placeholder="Add a quick note"></textarea>
           <button type="submit" class="customer-btn customer-btn--primary">Save Note</button>
         </form>
+        {% with pager=customer_history_pages.notes %}
+        {% if pager.previous_url or pager.next_url %}
+          <nav class="customer-hero-actions" aria-label="Activity and notes pages">
+            <span class="customer-muted">Page {{ pager.page }} · {{ pager.total }} records</span>
+            {% if pager.previous_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.previous_url }}">Previous</a>{% endif %}
+            {% if pager.next_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.next_url }}">Next</a>{% endif %}
+          </nav>
+        {% endif %}
+        {% endwith %}
       </article>
 
       <article class="customer-card">
         <div class="customer-section-head">
           <div>
-            <h2>Recent updates</h2>
+            <h2 id="customer-history-events">Recent updates</h2>
             <p>Timeline events from sales and production activity.</p>
           </div>
         </div>
@@ -467,6 +530,15 @@
         {% else %}
           <div class="customer-empty-inline">No timeline events yet.</div>
         {% endif %}
+        {% with pager=customer_history_pages.events %}
+        {% if pager.previous_url or pager.next_url %}
+          <nav class="customer-hero-actions" aria-label="Recent updates pages">
+            <span class="customer-muted">Page {{ pager.page }} · {{ pager.total }} records</span>
+            {% if pager.previous_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.previous_url }}">Previous</a>{% endif %}
+            {% if pager.next_url %}<a class="customer-btn customer-btn--tiny customer-btn--ghost" href="{{ pager.next_url }}">Next</a>{% endif %}
+          </nav>
+        {% endif %}
+        {% endwith %}
       </article>
 
       <article class="customer-card">
@@ -546,7 +618,7 @@
           </div>
           <div>
             <span>Linked leads</span>
-            <strong>{{ leads|length }}</strong>
+            <strong>{% if customer_counts %}{{ customer_counts.leads }}{% else %}{{ leads|length }}{% endif %}</strong>
           </div>
         </div>
         {% if leads %}

@@ -949,15 +949,17 @@
 
     {% firstof modern_collaboration_kind crm_current_record.type_key as m10_kind %}
     {% firstof modern_collaboration_id crm_current_record.object_id as m10_id %}
-    {% if not restricted_production_access %}{% if m10_kind == 'lead' or m10_kind == 'opportunity' or m10_kind == 'production' or m10_kind == 'customer' or m10_kind == 'quotation' or m10_kind == 'quick_quotation' %}<div class="m10-collab-layout"><div class="m10-record-main">{% endif %}{% endif %}
+    {% if not restricted_production_access and not compact_chatter_blocked %}{% if m10_kind == 'lead' or m10_kind == 'opportunity' or m10_kind == 'production' or m10_kind == 'customer' or m10_kind == 'quotation' or m10_kind == 'quick_quotation' %}<div class="m10-collab-layout"><div class="m10-record-main">{% endif %}{% endif %}
     {% block content %}{% endblock %}
-    {% if not restricted_production_access %}{% if m10_kind == 'lead' or m10_kind == 'opportunity' or m10_kind == 'production' or m10_kind == 'customer' or m10_kind == 'quotation' or m10_kind == 'quick_quotation' %}
+    {% if not restricted_production_access and not compact_chatter_blocked %}{% if m10_kind == 'lead' or m10_kind == 'opportunity' or m10_kind == 'production' or m10_kind == 'customer' or m10_kind == 'quotation' or m10_kind == 'quick_quotation' %}
     </div><aside class="m10-collaboration" id="lead-notes" aria-label="Activity and Files">
       <h2>Activity &amp; Files</h2>
       <p>Shared notes and permitted documents for this record.</p>
-      <details open data-m10-url="{% url 'collaboration_panel' m10_kind m10_id %}">
+      <details open data-m10-url="{% url 'collaboration_panel' m10_kind m10_id %}"{% if initial_collaboration_context %} data-loaded="true" data-m10-inline="true"{% endif %}>
         <summary>Chatter Feed{% if m10_kind == 'lead' or m10_kind == 'opportunity' or m10_kind == 'production' %} <small>(Lead + Opportunities + Production)</small>{% endif %}</summary>
-        <div class="m10-body" aria-live="polite"><p role="status">Loading permitted notes and files…</p></div>
+        <div class="m10-body" aria-live="polite">{% if initial_collaboration_context %}
+          {% with cc=initial_collaboration_context %}{% include "crm/modernization/_collaboration.html" with kind=cc.kind record=cc.record notes=cc.notes next_page=cc.next_page previous_page=cc.previous_page page=cc.page filter=cc.filter category=cc.category categories=cc.categories can_write=cc.can_write financial_sides=cc.financial_sides submission_token=cc.submission_token legacy_note_url=cc.legacy_note_url collaboration_url=cc.collaboration_url %}{% endwith %}
+        {% else %}<p role="status">Loading permitted notes and files…</p>{% endif %}</div>
       </details>
     </aside></div>{% endif %}{% endif %}
   </div>

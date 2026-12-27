@@ -18,6 +18,7 @@
  function clearFragments(){for(const key of pending.keys())if(key.startsWith('/collaboration/'))pending.delete(key);}
  function showError(box,message){const p=document.createElement('p');p.setAttribute('role','alert');p.textContent=message;box.querySelector('.m10-body').prepend(p);}
  document.querySelectorAll('[data-m10-url]').forEach(box=>{
+  if(box.dataset.m10Inline){const content=box.querySelector('.m10-body').innerHTML;pending.set(box.dataset.m10Url,Promise.resolve(content));pending.set(box.dataset.m10Url+'?filter=all',Promise.resolve(content));}
   const initial=()=>{if(box.open&&!box.dataset.loaded&&!box.dataset.loading){box.dataset.loading='true';load(box,box.dataset.m10Url).finally(()=>delete box.dataset.loading);}};
   box.addEventListener('toggle',initial);
   initial();

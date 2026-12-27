@@ -860,9 +860,9 @@ def _save_line_items(costing, payload):
     CostingLineItem.objects.filter(costing=costing).exclude(id__in=seen_ids).delete()
 
 
-def _group_lines(costing):
+def _group_lines(costing, *, lines=None):
     grouped = {key: [] for key, _ in NEW_COSTING_CATEGORY_CHOICES}
-    for line in costing.line_items.all().order_by("category", "sort_order", "id"):
+    for line in (lines if lines is not None else costing.line_items.all().order_by("category", "sort_order", "id")):
         grouped[line.category].append(_build_line_dict(line))
     for key in grouped:
         if not grouped[key]:
@@ -1530,6 +1530,7 @@ def cost_sheet_create(request, opportunity_id=None):
 
 def quick_costing_detail(request, pk):
     from crm.models import AccountingEntry, Invoice, InvoicePayment, Shipment
+    from crm.services.collaboration import initial_chatter_annotations, attach_initial_chatter
     from django.db.models import Case, When
     from crm.services.platform_tools import display_rows_subquery, display_rows
     from crm.services.workflow_visibility import workflow_relationship_annotations, workflow_display_annotations, attach_workflow_display
@@ -1548,6 +1549,7 @@ def quick_costing_detail(request, pk):
     can_review_production = can_release_production(request.user) and opportunity_access
     invoice_rows = Invoice.objects.filter(quick_costing_id=OuterRef("pk")).select_related("customer", "order").order_by("-created_at", "-id")[:1]
     quick_costing_qs = QuickCosting.objects.annotate(
+        **(initial_chatter_annotations(request.user, "quick_quotation") if request.method == "GET" else {}),
         _display_invoice=display_rows_subquery(invoice_rows),
         configured_factory_default_id=Subquery(factory_default_qs.values("pk")[:1]),
         configured_factory_default_amount=Subquery(factory_default_qs.values("daily_amount")[:1]),
@@ -1759,6 +1761,7 @@ def quick_costing_detail(request, pk):
         **workflow_visibility,
     }
     context.update(modern_collaboration_kind="quick_quotation", modern_collaboration_id=quick_costing.pk)
+    attach_initial_chatter(request, "quick_quotation", quick_costing, context)
     return render(request, "crm/costing/quick_costing_detail.html", context)
 
 
@@ -2751,19 +2754,24 @@ def quick_costing_export_pdf(request, pk):
 
 
 def cost_sheet_detail(request, pk):
+    from crm.services.collaboration import initial_chatter_annotations, attach_initial_chatter
     denied = _deny_without_internal_costing(request)
     if denied:
         return denied
     can_view_costing_profit = can_view_internal_costing(request.user)
-    costing = get_object_or_404(
-        CostingHeader.objects.select_related(
-            "opportunity",
-            "opportunity__lead",
-            "opportunity__lead__assigned_to",
-            "customer",
-        ).prefetch_related("line_items"),
-        pk=pk,
-    )
+    display = None
+    if request.method == "GET":
+        from crm.services.costing_detail_display import costing_detail_display
+        try:
+            costing, display = costing_detail_display(request, pk)
+        except ValidationError as exc:
+            return HttpResponse("; ".join(exc.messages), status=400)
+    else:
+        costing = get_object_or_404(
+            CostingHeader.objects.select_related(
+                "opportunity", "opportunity__lead", "opportunity__lead__assigned_to", "customer",
+            ).prefetch_related("line_items"), pk=pk,
+        )
     can_approve = _can_approve(request.user)
     can_revise_rejected = _can_revise_rejected_advanced(request.user, costing)
     is_locked = costing.status == "approved" and not can_revise_rejected
@@ -2914,7 +2922,7 @@ def cost_sheet_detail(request, pk):
                 messages.error(request, "Please choose a file and type.")
             return redirect("cost_sheet_detail", pk=pk)
 
-    calc = compute_costing(costing.id)
+    calc = compute_costing(costing if display is not None else costing.id)
     margin_tone = "neutral"
     if calc:
         margin_percent = calc.get("margin_percent") or Decimal("0")
@@ -2926,7 +2934,7 @@ def cost_sheet_detail(request, pk):
             margin_tone = "watch"
         else:
             margin_tone = "risk"
-    grouped_lines = _group_lines(costing)
+    grouped_lines = _group_lines(costing, lines=display["lines"] if display is not None else None)
     section_total_labels = {
         "fabric": "Fabric Total",
         "sewing_trim": "Sewing Trims Total",
@@ -2947,12 +2955,12 @@ def cost_sheet_detail(request, pk):
         for key, label in NEW_COSTING_CATEGORY_CHOICES
     ]
 
-    documents = OpportunityDocument.objects.filter(
+    documents = display["documents"] if display is not None else OpportunityDocument.objects.filter(
         opportunity=costing.opportunity,
         doc_type__in=["costing_pdf", "costing_excel", "costing_other"],
     ).order_by("-uploaded_at")
-    audits = costing.audits.select_related("changed_by").all()[:8]
-    snapshots = costing.snapshots.all()[:6]
+    audits = display["audits"] if display is not None else costing.audits.select_related("changed_by").all()[:8]
+    snapshots = display["snapshots"] if display is not None else costing.snapshots.all()[:6]
 
     form = CostingHeaderForm(instance=costing)
     smv_form = CostingSMVForm(instance=_safe_costing_smv(costing))
@@ -2960,7 +2968,17 @@ def cost_sheet_detail(request, pk):
         form.fields["opportunity"].disabled = True
     if "customer" in form.fields:
         form.fields["customer"].disabled = True
-    workflow = _workflow_context(costing, request.user)
+    if display is not None:
+        from crm.services.costing_detail_display import freeze_disabled_relations
+        freeze_disabled_relations(form, costing)
+        workflow = {
+            "is_quotation": bool(costing.quotation_number and costing.quoted_at
+                                 and costing.quotation_status == CostingHeader.QUOTATION_STATUS_APPROVED),
+            **display["workflow_records"],
+            "can_convert_to_invoice": _can_create_approved_quotation_invoice(request.user),
+        }
+    else:
+        workflow = _workflow_context(costing, request.user)
     workflow_visibility = build_workflow_visibility_context(
         "costing",
         user=request.user,
@@ -2970,8 +2988,9 @@ def cost_sheet_detail(request, pk):
         invoice=workflow["invoice"],
         production_order=workflow["production_order"],
         lifecycle=workflow["lifecycle"],
+        relationship_summary=display["relationship_summary"] if display is not None else None,
     )
-    reference_images = list(reference_images_for_opportunity(costing.opportunity))
+    reference_images = display["reference_images"] if display is not None else list(reference_images_for_opportunity(costing.opportunity))
 
     context = {
         "costing": costing,
@@ -2982,6 +3001,8 @@ def cost_sheet_detail(request, pk):
         "form": form,
         "smv_form": smv_form,
         "documents": documents,
+        "documents_page": display["documents_page"] if display is not None else None,
+        "documents_more": display["documents_more"] if display is not None else False,
         "audits": audits,
         "snapshots": snapshots,
         "document_form": OpportunityDocumentForm(),
@@ -2996,6 +3017,7 @@ def cost_sheet_detail(request, pk):
         "can_view_internal_costing": can_view_costing_profit,
         **workflow_visibility,
     }
+    attach_initial_chatter(request, "quotation", costing, context)
     return render(request, "crm/costing/costsheet_detail.html", context)
 
 

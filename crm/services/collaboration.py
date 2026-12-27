@@ -45,20 +45,126 @@ def comments_for(user,kind,record,*,shared=False):
     from crm.services.chatter_permissions import visible_chatter_comments
     qs=visible_chatter_comments(user)
     if kind=='customer':
-        qs=qs.filter(Q(customer=record)|Q(lead__customer=record)|Q(opportunity__customer=record)|Q(opportunity__lead__customer=record)|Q(production__customer=record)|Q(quotation__customer=record)|Q(quick_quotation__opportunity__customer=record))
+        qs=qs.filter(Q(customer_id=record.pk)|Q(lead__customer_id=record.pk)|Q(opportunity__customer_id=record.pk)|Q(opportunity__lead__customer_id=record.pk)|Q(production__customer_id=record.pk)|Q(quotation__customer_id=record.pk)|Q(quick_quotation__opportunity__customer_id=record.pk))
     elif shared and kind=='lead':
-        qs=qs.filter(Q(lead=record)|Q(opportunity__lead=record)|Q(production__lead=record))
+        qs=qs.filter(Q(lead_id=record.pk)|Q(opportunity__lead_id=record.pk)|Q(production__lead_id=record.pk))
     elif shared and kind=='opportunity':
-        scope=Q(opportunity=record)|Q(production__opportunity=record)
+        scope=Q(opportunity_id=record.pk)|Q(production__opportunity_id=record.pk)
         if record.lead_id:scope|=Q(lead_id=record.lead_id,opportunity__isnull=True,production__isnull=True)
         qs=qs.filter(scope)
     elif shared and kind=='production':
-        scope=Q(production=record)
+        scope=Q(production_id=record.pk)
         if record.opportunity_id:scope|=Q(opportunity_id=record.opportunity_id)
         if record.lead_id:scope|=Q(lead_id=record.lead_id,opportunity__isnull=True,production__isnull=True)
         qs=qs.filter(scope)
-    else:qs=qs.filter(**{TARGET_FIELDS[kind]:record})
+    else:qs=qs.filter(**{TARGET_FIELDS[kind]+'_id':record.pk})
     return qs.select_related('author_user__employee_profile','reply_to__author_user__employee_profile').order_by('-pinned','-created_at','-pk')
+
+
+def initial_chatter_annotations(user, kind):
+    """Pack the first authorized Chatter page into an existing detail SELECT.
+
+    Reuses the same row and document scopes as the fragment endpoint. Counts and
+    rows remain request-specific; no cross-user cache or new endpoint is used.
+    """
+    from django.db.models import Exists, OuterRef, Value, Count, Subquery, IntegerField
+    from django.db.models.functions import Coalesce
+    from crm.models import Lead
+    from crm.services.platform_tools import display_rows_subquery, RECORD_CONFIGS, _base_queryset
+
+    disabled = {'_compact_chatter_allowed': Value(False)}
+    if kind not in TARGET_FIELDS or is_restricted_production_user(user):
+        return disabled
+    models = {'lead': Lead, 'opportunity': Opportunity, 'production': ProductionOrder,
+              'customer': Customer, 'quotation': CostingHeader, 'quick_quotation': QuickCosting}
+    model = models[kind]
+    if kind == 'production':
+        if not can_access_operations_module(user, 'production'):
+            return disabled
+        scope = scope_production_orders(model.objects.all(), user)
+    elif kind in ('quotation', 'quick_quotation'):
+        if not can_access_operations_module(user, 'quotations'):
+            return disabled
+        scope = quotation_scope(user, model)
+    else:
+        config = RECORD_CONFIGS[kind]
+        if not can_access_operations_module(user, config.module):
+            return disabled
+        scope = _base_queryset(config, user)
+    parent = model(pk=OuterRef('pk'))
+    if kind in ('opportunity', 'production'):
+        parent.lead_id = OuterRef('lead_id')
+    if kind == 'production':
+        parent.opportunity_id = OuterRef('opportunity_id')
+    notes = comments_for(user, kind, parent, shared=True).select_related(None)
+    count = notes.order_by().annotate(_group=Value(1)).values('_group').annotate(
+        total=Count('pk', distinct=True)).values('total')
+    # Keep joined author identity and parent text, not entire related business records.
+    rows = notes.select_related('author_user__employee_profile', 'reply_to').only(
+        *[field.attname for field in LeadComment._meta.concrete_fields],
+        'author_user__id', 'author_user__username', 'author_user__first_name',
+        'author_user__last_name', 'author_user__email',
+        'author_user__employee_profile__id', 'author_user__employee_profile__user_id',
+        'author_user__employee_profile__display_name', 'author_user__employee_profile__profile_photo',
+        'author_user__employee_profile__position',
+        'reply_to__id', 'reply_to__author', 'reply_to__content',
+        'reply_to__document_category', 'reply_to__financial_side',
+    )[:21]
+    return {
+        '_compact_chatter_allowed': Exists(scope.filter(pk=OuterRef('pk'))),
+        '_compact_chatter_rows': display_rows_subquery(rows),
+        '_compact_chatter_count': Coalesce(Subquery(count, output_field=IntegerField()), Value(0)),
+    }
+
+
+def collaboration_context(user, kind, record, notes, *, page=1, filter_name='all', category='', more=None):
+    """One presentation contract for initial inline history and older-page fragments."""
+    import uuid
+    from django.urls import reverse
+    from crm.services.financial_permissions import accessible_financial_sides
+    sensitive = can_view_sensitive_financials(user)
+    sides = sorted(accessible_financial_sides(user)) if sensitive else []
+    notes = list(notes)
+    if more is None:
+        more = len(notes) > 20
+    notes = notes[:20]
+    routes = {'lead': 'lead_detail', 'opportunity': 'opportunity_detail',
+              'production': 'production_detail', 'customer': 'customer_detail',
+              'quotation': 'cost_sheet_detail', 'quick_quotation': 'quick_costing_detail'}
+    for note in notes:
+        if note.reply_to_id and note.reply_to.document_category == 'finance' and (
+            not sensitive or note.reply_to.financial_side not in sides
+        ):
+            note.reply_to = None
+        note.file_label = Path(note.attachment.name).name if note.attachment else ''
+        note.preview_image = Path(note.file_label).suffix.lower() in ('.jpg', '.jpeg', '.png', '.webp')
+        note.source_kind = next((source for source in ('production', 'opportunity', 'lead', 'customer', 'quotation', 'quick_quotation') if getattr(note, source + '_id')), kind)
+        source_id = getattr(note, note.source_kind + '_id') or record.pk
+        note.reply_url = reverse('collaboration_panel', args=[note.source_kind, source_id])
+        note.source_label = {'quick_quotation': 'Quick Quotation'}.get(note.source_kind, note.source_kind.title())
+        note.source_url = reverse(routes[note.source_kind], args=[source_id])
+    legacy_url = reverse(routes[kind], args=[record.pk]) if kind in ('lead', 'opportunity', 'production') else ''
+    if kind == 'opportunity' and not record.lead_id:
+        legacy_url = ''
+    return {'kind': kind, 'record': record, 'notes': notes,
+            'next_page': page + 1 if more else None, 'previous_page': page - 1 if page > 1 else None,
+            'page': page, 'filter': filter_name, 'category': category,
+            'categories': [x for x in CATEGORIES if x != 'finance' or sensitive],
+            'can_write': can_write(user), 'financial_sides': sides,
+            'submission_token': uuid.uuid4(), 'legacy_note_url': legacy_url,
+            'collaboration_url': reverse('collaboration_panel', args=[kind, record.pk])}
+
+
+def attach_initial_chatter(request, kind, record, context):
+    """Hydrate only data already authorized and selected in this request's GET."""
+    from crm.services.platform_tools import display_rows
+    if request.method != 'GET' or not hasattr(record, '_compact_chatter_allowed'):
+        return
+    allowed = bool(record._compact_chatter_allowed)
+    context['compact_chatter_blocked'] = not allowed
+    if allowed:
+        notes = display_rows(record._compact_chatter_rows, LeadComment)
+        context['initial_collaboration_context'] = collaboration_context(request.user, kind, record, notes)
 
 def visible_opportunity_documents(user,queryset):
     """Costing files retain sales access. Explicit finance files require scope.

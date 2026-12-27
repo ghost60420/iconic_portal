@@ -411,7 +411,7 @@
 
     <div class="summary-card">
       <div class="summary-title">Related Business</div>
-      <div class="summary-line">Opportunities: {{ opportunities|length }}</div>
+      <div class="summary-line">Opportunities: {% if lead_history_pages %}{{ lead_history_pages.opportunities.total }}{% else %}{{ opportunities|length }}{% endif %}</div>
       <div class="summary-sub">Budget: CAD {{ budget_cad }}</div>
       {% if budget_bdt and budget_bdt > 0 %}<div class="summary-sub">BDT {{ budget_bdt }}</div>{% endif %}
       <div class="summary-sub">Quantity: {{ lead.order_quantity|default:"—" }}</div>
@@ -422,9 +422,9 @@
     <div class="summary-card">
       <div class="summary-title">Activity Focus</div>
       <div class="summary-line">Next follow up: {{ lead.next_follow_up_date|default:lead.next_followup|default:"—" }}</div>
-      <div class="summary-sub">Tasks: {{ tasks|length }}</div>
+      <div class="summary-sub">Tasks: {% if lead_history_pages %}{{ lead_history_pages.tasks.total }}{% else %}{{ tasks|length }}{% endif %}</div>
       <div class="summary-sub">Notes: {{ comments|length }}</div>
-      <div class="summary-sub">Outreach events: {{ activities|length }}</div>
+      <div class="summary-sub">Outreach events: {% if lead_history_pages %}{{ lead_history_pages.activities.total }}{% else %}{{ activities|length }}{% endif %}</div>
       <div class="summary-sub">Upcoming calendar events: {{ upcoming_events|length }}</div>
     </div>
 
@@ -830,6 +830,7 @@
     {% else %}
       <p class="small">No outreach activity logged yet.</p>
     {% endif %}
+    {% include "crm/partials/lead_history_pager.html" with pager=lead_history_pages.activities %}
   </div>
 
   <div class="section lead-task-section" id="lead-tasks">
@@ -904,6 +905,7 @@
     {% else %}
       <p class="small">No tasks yet.</p>
     {% endif %}
+    {% include "crm/partials/lead_history_pager.html" with pager=lead_history_pages.tasks %}
   </div>
 
   {% if potential_duplicates %}
@@ -949,7 +951,7 @@
   <div class="section lead-business-section" id="lead-convert">
     <h2 class="section-title">Related business and conversion</h2>
     <p class="small">Opportunities and conversion actions connected to this lead.</p>
-    {% if opportunities %}
+    {% if opportunities or lead_history_pages.opportunities.total %}
       <div class="small">This lead has related opportunities.</div>
       <div style="margin-top:10px;">
         {% for opportunity in opportunities %}
@@ -964,6 +966,7 @@
         <button type="submit">Create opportunity</button>
       </form>
     {% endif %}
+    {% include "crm/partials/lead_history_pager.html" with pager=lead_history_pages.opportunities %}
   </div>
 
     </main>
@@ -1035,8 +1038,8 @@
         <div class="lead-density-side-list">
           <div><span>Budget</span><strong>CAD {{ budget_cad }}</strong></div>
           <div><span>Quantity</span><strong>{{ lead.order_quantity|default:"—" }}</strong></div>
-          <div><span>Opportunities</span><strong>{{ opportunities|length }}</strong></div>
-          <div><span>Tasks</span><strong>{{ tasks|length }}</strong></div>
+          <div><span>Opportunities</span><strong>{% if lead_history_pages %}{{ lead_history_pages.opportunities.total }}{% else %}{{ opportunities|length }}{% endif %}</strong></div>
+          <div><span>Tasks</span><strong>{% if lead_history_pages %}{{ lead_history_pages.tasks.total }}{% else %}{{ tasks|length }}{% endif %}</strong></div>
           <div><span>Notes</span><strong>{{ comments|length }}</strong></div>
         </div>
         {% if lead.is_archived %}

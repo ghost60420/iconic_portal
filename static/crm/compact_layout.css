@@ -257,3 +257,20 @@
 @media screen {
  html[data-theme] body .crm-quickbar { top:var(--compact-navigation-offset,58px)!important; }
 }
+
+/* Advanced quotation retains its existing layout; legacy dark gradients must
+   follow the selected theme just like its surrounding cards and tables. */
+@media screen {
+ html[data-theme] body .crm-wrapper .costing-detail .costing-kpi {
+  background:var(--theme-panel)!important;
+  color:var(--theme-text)!important;
+ }
+ html[data-theme] body .crm-wrapper .costing-detail .line-calculated-cost {
+  background:var(--theme-soft)!important;
+  color:var(--theme-text)!important;
+  border-color:var(--theme-border)!important;
+ }
+ html[data-theme] body .crm-wrapper .costing-detail .line-section-total {
+  color:var(--theme-text)!important;
+ }
+}

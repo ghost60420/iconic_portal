@@ -1,0 +1,7 @@
+{% if pager.previous_url or pager.next_url %}
+<nav class="compact-history-pagination" aria-label="History pages">
+  {% if pager.previous_url %}<a class="action-btn" href="{{ pager.previous_url }}">Previous</a>{% endif %}
+  <span class="small">Page {{ pager.number }} · {{ pager.total }} records</span>
+  {% if pager.next_url %}<a class="action-btn" href="{{ pager.next_url }}">Next</a>{% endif %}
+</nav>
+{% endif %}
