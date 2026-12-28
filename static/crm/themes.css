@@ -379,3 +379,7 @@ html[data-theme] body .crm-wrapper>.mb-3>.alert-info :is(span,strong,small,a){co
 /* Financial transaction screens use the shared workspace width. */
 html[data-theme] body .fc-shell,
 html[data-theme] body .fc-shell.ops-form-page{max-width:none!important}
+html[data-theme] body :is(.fc-shell,#payment-received-form) input[type=file]::file-selector-button{
+ background:var(--theme-soft);color:var(--theme-text);border:1px solid var(--theme-border);
+ border-radius:4px;padding:5px 8px;font:inherit;cursor:pointer;margin-inline-end:8px
+}

@@ -22,6 +22,14 @@ module.exports = function auditUI() {
   if(ratio<required)contrast.push(row);
   if(size<12)small.push(row);
  }
+ // Native upload-button text is not a DOM text node. Audit it explicitly on financial forms.
+ for(const e of document.querySelectorAll('.fc-shell input[type=file],#payment-received-form input[type=file]')){
+  const r=e.getBoundingClientRect(),own=getComputedStyle(e);if(!r.width||!r.height||own.visibility!=='visible'||e.disabled)continue;
+  let hidden=false,p=e;while(p){if(p.tagName==='DETAILS'&&!p.open)hidden=true;p=p.parentElement;}if(hidden)continue;
+  const style=getComputedStyle(e,'::file-selector-button'),bg=over(rgba(style.backgroundColor),[255,255,255,1]),fg=over(rgba(style.color),bg);
+  const ratio=(Math.max(lum(fg),lum(bg))+.05)/(Math.min(lum(fg),lum(bg))+.05);checked++;minNormal=Math.min(minNormal,ratio);
+  if(ratio<4.5)contrast.push({el:desc(e)+'::file-selector-button',text:'Choose File',ratio:Math.round(ratio*100)/100,required:4.5,fg:style.color,bg:style.backgroundColor});
+ }
  const width=document.documentElement.clientWidth,scroll=document.documentElement.scrollWidth;
  const overflow=scroll>width?[...document.querySelectorAll('body *')].filter(e=>{const r=e.getBoundingClientRect();return r.width&&r.right>width+1&&!e.closest('.table-wrap,.table-responsive,.crm-table-scroll,.fc-table-wrap,.step4-table-wrap')}).slice(0,15).map(e=>({el:desc(e),right:e.getBoundingClientRect().right,width:e.getBoundingClientRect().width})):[];
  return {width,scroll,checked,minNormalContrast:Number.isFinite(minNormal)?Number(minNormal.toFixed(3)):null,minLargeContrast:Number.isFinite(minLarge)?Number(minLarge.toFixed(3)):null,contrast,gradients,small,overflow};
