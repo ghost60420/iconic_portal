@@ -29,7 +29,7 @@
       <tbody>
         {% for payment in payment_history %}
           <tr data-payment-row="{{ payment.pk }}">
-            <td>{{ payment.payment_date|date:"Y-m-d" }}</td>
+            <td>{{ payment.payment_date|date:"Y-m-d" }}{% if payment.display_reference %}<br><span class="sub">{{ payment.display_reference }}</span>{% endif %}</td>
             <td>{{ payment.get_payment_method_display }}</td>
             <td>
               {% if payment.production_order %}

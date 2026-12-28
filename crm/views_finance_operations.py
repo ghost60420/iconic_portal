@@ -1,3 +1,4 @@
+from crm.services.financial_references import annotate_financial_reference
 from datetime import date
 import logging
 
@@ -6,9 +7,9 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.core.paginator import Paginator
+from django.core.paginator import Paginator, Page
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Count, IntegerField, Q, Subquery, Value
+from django.db.models import Count, IntegerField, Q, Subquery, Value, OuterRef
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -297,6 +298,40 @@ def _common(request, **context):
     return context
 
 
+def _document_count():
+    # Avoid the cold ContentType lookup performed by the generic relation join.
+    from django.db.models.functions import Coalesce
+    documents = FinancialDocument.objects.filter(content_type__app_label="crm",
+        content_type__model="financeoperation", object_id=OuterRef("pk")).order_by().values(
+            bucket=Value(1)).annotate(total=Count("pk")).values("total")
+    return Coalesce(Subquery(documents, output_field=IntegerField()), Value(0))
+
+
+def _count_subquery(rows):
+    from django.db.models.functions import Coalesce
+    counts = rows.order_by().values(bucket=Value(1)).annotate(total=Count("pk", distinct=True)).values("total")
+    return Coalesce(Subquery(counts, output_field=IntegerField()), Value(0))
+
+
+def _financial_display_bundle(request, queries, counts=None):
+    # Reuse the established SQLite display packer; all querysets are already permission scoped.
+    from crm.services.platform_tools import display_rows_subquery, display_rows
+    loaded = get_user_model().objects.filter(pk=request.user.pk).annotate(
+        **{name: display_rows_subquery(qs) for name, qs in queries.items()},
+        **{name: _count_subquery(qs) for name, qs in (counts or {}).items()},
+    ).get()
+    return ({name: display_rows(getattr(loaded, name), qs.model, annotations=qs.query.annotations)
+             for name, qs in queries.items()},
+            {name: getattr(loaded, name) for name in (counts or {})})
+
+
+def _prepared_page(rows, count, number):
+    paginator = Paginator(rows, 50)
+    paginator.count = count
+    number = paginator.get_page(number).number
+    return paginator, number, rows[(number - 1) * 50:number * 50]
+
+
 def _operation_queryset(request):
     queryset = FinanceOperation.objects.select_related(
         "customer",
@@ -318,8 +353,8 @@ def _operation_queryset(request):
         "approved_by__employee_profile",
         "posted_by__employee_profile",
         "primary_journal",
-    ).annotate(document_count=Count("documents"))
-    return scope_finance_operations_for_user(queryset, request.user)
+    ).annotate(document_count=_document_count())
+    return scope_finance_operations_for_user(annotate_financial_reference(queryset), request.user)
 
 
 def _operations_for_side(queryset, side):
@@ -534,7 +569,7 @@ def finance_operations_center(request):
             row = configured.get(key)
             active = bool(row and row["is_active"] and row["gl_account__is_active"] and row["gl_account__account_type"] == "ASSET" and row["gl_account__subtype"] == ("CASH" if kind == "CASH" else "BANK") and row["side"] == side and row["currency"] == currency and row["kind"] == kind and row["gl_account__code"] == code and getattr(settings, "FINANCIAL_BANK_TRACKING_ENABLED", False))
             bank_states.append(dict(name=name, code=row["gl_account__code"] if row else code, purpose=purpose, status="Available for eligible transactions" if active else "Inactive — verification required" if row else "Not configured", active=active))
-    recent = _operations_for_side(scope_finance_operations_for_user(FinanceOperation.objects.select_related("customer", "supplier", "invoice"), request.user), locked_side).order_by("-created_at")[:8]
+    recent = _operations_for_side(scope_finance_operations_for_user(annotate_financial_reference(FinanceOperation.objects.select_related("customer", "supplier", "invoice")), request.user), locked_side).order_by("-created_at")[:8]
     setup = _setup_snapshot()
     bank_slugs = {"bank-deposit", "bank-withdrawal", "cash-deposit", "cash-withdrawal", "bank-fee"}
     return render(request, "crm/finance_operations/center.html", _common(request,
@@ -881,14 +916,15 @@ def finance_approval_center(request):
         raise Http404("Finance approval center not found.")
     rows = scope_finance_operations_for_approval(
         FinanceOperation.objects.select_related(
-            "department", "created_by", "submitted_by", "customer", "supplier"
-        ).annotate(document_count=Count("documents")),
+            "department", "created_by__employee_profile", "submitted_by__employee_profile", "customer", "supplier"
+        ).annotate(document_count=_document_count()),
         request.user,
     ).filter(state__in=(FinanceOperation.STATE_PENDING, FinanceOperation.STATE_EVIDENCE_REQUIRED))
-    status_counts = rows.aggregate(
-        pending=Count("id", filter=Q(state=FinanceOperation.STATE_PENDING)),
-        returned=Count("id", filter=Q(state=FinanceOperation.STATE_EVIDENCE_REQUIRED)),
-    )
+    rows = annotate_financial_reference(rows)
+    query = (request.GET.get("q") or "").strip()
+    if query:
+        rows = rows.filter(Q(display_reference__icontains=query) | Q(operation_number__icontains=query) | Q(reference__icontains=query))
+    summary_rows = rows
     filters = {
         "side": "side",
         "currency": "currency",
@@ -903,8 +939,19 @@ def finance_approval_center(request):
     department = (request.GET.get("department") or "").strip()
     if department:
         rows = rows.filter(department_id=department)
-    page = Paginator(rows.order_by("-risk_level", "transaction_date", "id"), 50).get_page(request.GET.get("page"))
-    departments = Department.objects.filter(pk__in=rows.values("department_id")).order_by("name")
+    department_rows = Department.objects.filter(pk__in=rows.values("department_id")).order_by("name")
+    if connection.vendor == "sqlite":
+        loaded, counts = _financial_display_bundle(request, {"departments": department_rows}, {
+            "total": rows, "pending": summary_rows.filter(state=FinanceOperation.STATE_PENDING),
+            "returned": summary_rows.filter(state=FinanceOperation.STATE_EVIDENCE_REQUIRED)})
+        paginator, number, selected = _prepared_page(rows.order_by("-risk_level", "transaction_date", "id"), counts["total"], request.GET.get("page"))
+        content, _ = _financial_display_bundle(request, {"rows": selected})
+        page = Page(content["rows"], number, paginator)
+        departments, status_counts = loaded["departments"], counts
+    else:
+        status_counts = summary_rows.aggregate(pending=Count("pk", filter=Q(state=FinanceOperation.STATE_PENDING)), returned=Count("pk", filter=Q(state=FinanceOperation.STATE_EVIDENCE_REQUIRED)))
+        page = Paginator(rows.order_by("-risk_level", "transaction_date", "id"), 50).get_page(request.GET.get("page"))
+        departments = department_rows
     return render(
         request,
         "crm/finance_operations/approvals.html",
@@ -1039,6 +1086,9 @@ def finance_operation_post(request, pk):
 def finance_today_activity(request):
     scoped = _operation_queryset(request)
     rows = scoped
+    query = (request.GET.get("q") or "").strip()
+    if query:
+        rows = rows.filter(Q(display_reference__icontains=query) | Q(operation_number__icontains=query) | Q(reference__icontains=query))
     selected_date = parse_date(request.GET.get("date", "")) or timezone.localdate()
     filters = {
         "side": "side",
@@ -1052,26 +1102,33 @@ def finance_today_activity(request):
         if value:
             rows = rows.filter(**{field_name: value})
     filtered_scope = rows
-    rows = rows.filter(
+    dated_rows = rows.filter(
         Q(created_at__date=selected_date)
         | Q(approved_at__date=selected_date)
         | Q(posted_at__date=selected_date)
         | Q(posting_attempted_at__date=selected_date)
     ).distinct()
-    page = Paginator(rows.order_by("-created_at"), 50).get_page(request.GET.get("page"))
-    operation_type = ContentType.objects.get_for_model(FinanceOperation, for_concrete_model=False)
+    rows = dated_rows if not query or request.GET.get("date") else rows
     audit_rows = FinancialAuditEvent.objects.filter(
-        content_type=operation_type,
-        object_id__in=filtered_scope.values("pk"),
-        created_at__date=selected_date,
-    ).select_related("actor").order_by("-created_at", "-id")
-    audit_page = Paginator(audit_rows, 50).get_page(request.GET.get("audit_page"))
-    departments = Department.objects.filter(
-        pk__in=scoped.exclude(department_id=None).values("department_id")
-    ).order_by("name")
-    users = get_user_model().objects.filter(
-        pk__in=scoped.exclude(submitted_by_id=None).values("submitted_by_id")
-    ).order_by("first_name", "last_name", "username")
+        content_type__app_label="crm", content_type__model="financeoperation",
+        object_id__in=filtered_scope.values("pk"), created_at__date=selected_date,
+    ).select_related("actor__employee_profile").order_by("-created_at", "-id")
+    departments = Department.objects.filter(pk__in=scoped.exclude(department_id=None).values("department_id")).order_by("name")
+    users = get_user_model().objects.filter(pk__in=scoped.exclude(submitted_by_id=None).values("submitted_by_id")).order_by("first_name", "last_name", "username")
+    pending = scope_finance_operations_for_approval(FinanceOperation.objects.filter(state=FinanceOperation.STATE_PENDING), request.user)
+    if connection.vendor == "sqlite":
+        options, counts = _financial_display_bundle(request, {"departments": departments, "users": users},
+            {"total": rows, "audit_total": audit_rows, "pending": pending})
+        paginator, number, selected = _prepared_page(rows.order_by("-created_at"), counts["total"], request.GET.get("page"))
+        audit_paginator, audit_number, selected_audit = _prepared_page(audit_rows, counts["audit_total"], request.GET.get("audit_page"))
+        content, _ = _financial_display_bundle(request, {"rows": selected, "audits": selected_audit})
+        page, audit_page = Page(content["rows"], number, paginator), Page(content["audits"], audit_number, audit_paginator)
+        departments, users = options["departments"], options["users"]
+        pending_count = counts["pending"]
+    else:
+        page = Paginator(rows.order_by("-created_at"), 50).get_page(request.GET.get("page"))
+        audit_page = Paginator(audit_rows, 50).get_page(request.GET.get("audit_page"))
+        pending_count = pending.count()
     return render(
         request,
         "crm/finance_operations/activity.html",
@@ -1079,7 +1136,8 @@ def finance_today_activity(request):
             request,
             page=page,
             audit_page=audit_page,
-            selected_date=selected_date,
+            pending_count=pending_count,
+            selected_date=selected_date if not query or request.GET.get("date") else None,
             operation_types=FinanceOperation.TYPE_CHOICES,
             departments=departments,
             users=users,

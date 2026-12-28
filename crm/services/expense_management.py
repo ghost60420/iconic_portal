@@ -1,3 +1,4 @@
+from crm.services.financial_references import reference_on_success
 import calendar
 from datetime import date, timedelta
 from decimal import Decimal
@@ -46,6 +47,7 @@ def submit_expense(expense, *, actor):
     return locked
 
 
+@reference_on_success
 @transaction.atomic
 def approve_expense(expense, *, actor, rate_to_cad=None, rate_to_bdt=None):
     approver = _actor(actor)
@@ -195,6 +197,7 @@ def _next_occurrence(value, frequency):
     raise ExpenseManagementError(f"Unsupported recurring frequency '{frequency}'.")
 
 
+@reference_on_success
 @transaction.atomic
 def generate_recurring_expense_drafts(*, through_date, actor=None, template_ids=None):
     creator = _actor(actor) if actor else None
@@ -246,6 +249,7 @@ def generate_recurring_expense_drafts(*, through_date, actor=None, template_ids=
     return created
 
 
+@reference_on_success
 @transaction.atomic
 def approve_payroll_batch(batch, *, actor, rate_to_cad=None, rate_to_bdt=None):
     approver = _actor(actor)

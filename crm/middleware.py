@@ -120,7 +120,9 @@ class ReadOnlyRoleMiddleware:
                 "opportunity_detail", "invoice_view", "quick_costing_detail", "invoice_list",
                 "customers_list", "invoice_payment_add", "lead_iconic_ai_brain_refresh",
                 "lead_iconic_ai_brain_email_draft", "ai_operations_assistant", "financial_exception_detail",
-                "finance_operations_center", "finance_operation_create", "finance_operation_detail", "invoice_add", "invoice_add_ca", "invoice_add_bd",
+                "finance_operations_center", "finance_operation_create", "finance_operation_detail",
+                "financial_expense_center", "financial_supplier_center", "financial_payroll", "financial_general_ledger",
+                "finance_operation_review", "finance_operation_post", "finance_posting_preview", "finance_approval_center", "finance_today_activity", "invoice_add", "invoice_add_ca", "invoice_add_bd",
                 "main_dashboard", "ceo_dashboard", "production_detail", "lead_detail", "customer_detail", "cost_sheet_detail",
             }:
                 prepare_request_permissions(user)

@@ -1,3 +1,4 @@
+from crm.services.financial_references import ensure_financial_reference, bind_operation_reference, operation_reference_scope
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
@@ -810,6 +811,7 @@ def save_draft_operation(operation, *, actor, existing=None):
     draft.posting_error = ""
     draft.full_clean()
     draft.save()
+    ensure_financial_reference(draft)
     audit_operation(
         draft,
         "DRAFT_SAVED" if before is not None else "TRANSACTION_CREATED",
@@ -859,6 +861,7 @@ def submit_operation(operation, *, actor):
     operation.submitted_at = timezone.now()
     operation.full_clean()
     operation.save()
+    ensure_financial_reference(operation)
     preview = build_posting_preview(operation)
     FinanceOperation.objects.filter(pk=operation.pk).update(posting_preview=preview)
     operation.posting_preview = preview
@@ -1522,7 +1525,8 @@ def post_operation(operation, *, actor):
                 current_preview = build_posting_preview(locked)
                 if current_preview["entries"] != locked.posting_preview.get("entries"):
                     raise FinanceOperationError("Transfer mappings changed after approval; Finance review is required.")
-            source, journal = _dispatch_post(locked, poster)
+            with operation_reference_scope(locked):
+                source, journal = _dispatch_post(locked, poster)
             source_type = ContentType.objects.get_for_model(source, for_concrete_model=False)
             now = timezone.now()
             FinanceOperation.objects.filter(pk=locked.pk).update(
@@ -1538,6 +1542,7 @@ def post_operation(operation, *, actor):
                 modified_at=now,
             )
             locked.refresh_from_db()
+            bind_operation_reference(locked, source, journal)
             audit_operation(
                 locked,
                 "POSTED",

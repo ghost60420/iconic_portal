@@ -1,3 +1,4 @@
+from crm.services.financial_references import reference_on_success
 from decimal import Decimal
 
 from django.db import transaction
@@ -395,6 +396,7 @@ def _allocation_pairs(invoices, amount):
     return pairs, remaining
 
 
+@reference_on_success
 @transaction.atomic
 def record_customer_receipt(
     *,
@@ -540,6 +542,7 @@ def record_customer_receipt(
     }
 
 
+@reference_on_success
 @transaction.atomic
 def apply_customer_credit_note(
     *, invoice, amount, credit_date, reference, evidence_reference, actor, rate_to_cad=None, rate_to_bdt=None
@@ -611,6 +614,7 @@ def apply_customer_credit_note(
     return event, allocation, journal
 
 
+@reference_on_success
 @transaction.atomic
 def record_customer_refund(
     *, customer, amount, currency, refund_date, payment_account, reference, evidence_reference, actor,

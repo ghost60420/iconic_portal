@@ -330,6 +330,8 @@ def record_invoice_payment(
         actor=actor,
         sync_lifecycle=True,
     )
+    from crm.services.financial_references import bind_payment_reference
+    bind_payment_reference(payment, operation=source_operation)
     return RecordedPayment(
         invoice=locked,
         payment=payment,

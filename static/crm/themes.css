@@ -310,5 +310,72 @@ html[data-theme] body :is(.step3-action>svg,.step3-expand>summary svg){color:var
 html[data-theme] body .crm-wrapper :is(.customer-page,.customer-detail-page,.opp-page,.costing-page,.costing-detail,.dash,.shipping-page,.shipping-detail,.calendar-page){max-width:100%!important;min-width:0;box-sizing:border-box}
 html[data-theme] body .crm-wrapper .mk-container{max-width:100%!important;min-width:0;box-sizing:border-box}
 html[data-theme] body :is(.client-note-message,.opp-product-thumb,.ops-country-lock){background:var(--theme-soft)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important}
+
+/* Step 10C.3: existing financial controls share the selected theme.
+   Presentation only: preserve required fields, approval states and form actions. */
+html[data-theme] body .fc-shell{width:100%;min-width:0;box-sizing:border-box}
+html[data-theme] body .fc-shell :is(.fc-split,.fc-band,.fc-confirm,.ops-toolbar,.ops-finance-form,.ops-form-section,.ops-field,.fc-field){min-width:0;max-width:100%;box-sizing:border-box}
+html[data-theme] body .fc-shell :is(.ops-meta,.ops-setup-list,.ops-payment-summary dl,.ops-transfer-detail-grid){background:var(--theme-border)!important;border-color:var(--theme-border)!important;gap:1px}
+html[data-theme] body .fc-shell :is(.ops-meta>div,.ops-setup-item,.ops-stat,.ops-form-section,.ops-payment-summary dl>div,.ops-transfer-detail-grid>div){background:var(--theme-panel)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important;min-width:0;overflow-wrap:anywhere}
+html[data-theme] body .fc-shell :is(.ops-meta strong,.ops-transfer-detail-grid strong,.ops-payment-summary dd){color:var(--theme-text)!important;font-variant-numeric:tabular-nums;line-height:1.4;overflow-wrap:anywhere}
+html[data-theme] body .fc-shell :is(.ops-meta small,.ops-transfer-detail-grid small,.ops-payment-summary dt,.ops-stat span,.ops-row-id){color:var(--theme-muted)!important;font-weight:400!important;text-transform:none;letter-spacing:normal;line-height:1.4}
+html[data-theme] body .fc-shell .ops-meta>div{padding:8px 10px}
+html[data-theme] body .fc-shell .ops-meta strong{margin-top:3px}
+html[data-theme] body .fc-shell :is(.ops-confirm-check,.ops-approval-count){background:var(--theme-amber-bg)!important;color:var(--theme-amber)!important;border-color:var(--theme-amber)!important}
+html[data-theme] body .fc-shell :is(.ops-confirm-check,.ops-approval-count) :is(span,strong,small){color:inherit!important}
+html[data-theme] body .fc-shell .ops-confirm-check{gap:9px;padding:10px;line-height:1.5;font-weight:500!important;overflow-wrap:anywhere}
+html[data-theme] body .fc-shell .ops-confirm-check input[type="checkbox"]{flex:0 0 auto;width:18px;height:18px;min-width:18px;margin-top:2px;accent-color:var(--theme-amber)}
+html[data-theme] body .fc-shell .ops-confirm-check input:focus-visible{outline:2px solid var(--theme-accent);outline-offset:3px}
+html[data-theme] body .fc-shell .ops-audit-self{color:var(--theme-amber)!important;background:var(--theme-amber-bg)!important;padding:3px 5px;border-radius:4px;font-weight:500!important;overflow-wrap:anywhere}
+html[data-theme] body .fc-shell :is(.ops-no-ledger,.ops-country-badge){background:var(--theme-blue-bg)!important;color:var(--theme-blue)!important;border-color:var(--theme-blue)!important}
+html[data-theme] body .fc-shell :is(.ops-no-ledger,.ops-country-badge) :is(p,span,strong,b,small,a){color:inherit!important}
+html[data-theme] body .fc-shell :is(.fc-alert.good,.ops-transfer-disclaimer,.ops-payment-summary .ops-summary-remaining){background:var(--theme-green-bg)!important;color:var(--theme-green)!important;border-color:var(--theme-green)!important}
+html[data-theme] body .fc-shell :is(.fc-alert.bad,.ops-validation-summary){background:var(--theme-red-bg)!important;color:var(--theme-red)!important;border-color:var(--theme-red)!important}
+html[data-theme] body .fc-shell :is(.fc-alert,.ops-transfer-disclaimer,.ops-summary-remaining) :is(p,div,span,strong,small,dt,dd,a){color:inherit!important}
+html[data-theme] body .fc-shell :is(.ops-risk,.ops-blocked,.ops-payment-summary dd.is-negative){color:var(--theme-red)!important}
+html[data-theme] body .fc-shell .ops-evidence{background:var(--theme-green-bg)!important;color:var(--theme-green)!important;border-radius:4px;padding:2px 5px}
+html[data-theme] body .fc-shell .ops-evidence.missing{background:var(--theme-amber-bg)!important;color:var(--theme-amber)!important}
+html[data-theme] body .fc-shell .ops-state:is(.pending,.evidence_required){background:var(--theme-amber-bg)!important;color:var(--theme-amber)!important}
+html[data-theme] body .fc-shell .ops-state:is(.approved,.posted){background:var(--theme-green-bg)!important;color:var(--theme-green)!important}
+html[data-theme] body .fc-shell .ops-state:is(.rejected,.reversed){background:var(--theme-red-bg)!important;color:var(--theme-red)!important}
+html[data-theme] body .fc-shell :is(.ops-doc,.ops-preview-entry,.ops-form-toolbar){border-color:var(--theme-border)!important}
+html[data-theme] body .fc-shell :is(.ops-doc,.ops-page-links,.ops-transfer-disclaimer){flex-wrap:wrap;min-width:0}
+html[data-theme] body .fc-shell .ops-doc>:first-child{min-width:0;overflow-wrap:anywhere}
+html[data-theme] body .fc-shell :is(.fc-alert,.ops-no-ledger,.ops-blocked,.ops-related a){overflow-wrap:anywhere}
+html[data-theme] body .fc-shell .fc-table-wrap{max-width:100%;min-width:0;overscroll-behavior-x:contain}
+html[data-theme] body .fc-shell .fc-table :is(th,td){border-color:var(--theme-border)!important;overflow-wrap:anywhere}
+html[data-theme] body .fc-shell .fc-table th{background:var(--theme-head)!important;color:var(--theme-text)!important}
+html[data-theme] body .fc-shell .fc-table tbody tr{background:var(--theme-panel)!important;color:var(--theme-text)!important}
+html[data-theme] body .fc-shell .fc-table tbody tr:nth-child(even){background:var(--theme-row)!important}
+html[data-theme] body .fc-shell .fc-table tbody tr:hover{background:var(--theme-hover)!important}
+html[data-theme] body .fc-shell :is(.ops-selector-control,.ops-selector-results){background:var(--theme-panel)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important;max-width:100%;box-shadow:var(--theme-shadow)}
+html[data-theme] body .fc-shell .ops-selector-option{background:var(--theme-panel)!important;color:var(--theme-text)!important}
+html[data-theme] body .fc-shell .ops-selector-option:is(:hover,.is-active,.is-selected){background:var(--theme-soft)!important;color:var(--theme-text)!important;border-color:var(--theme-accent)!important}
+html[data-theme] body .fc-shell :is(.ops-selector-empty,.ops-selector-more,.ops-selector-option small,.ops-selector-control>svg){color:var(--theme-muted)!important}
+html[data-theme] body .fc-shell .ops-selector-group{position:static;display:inline-block;background:var(--theme-soft)!important;color:var(--theme-text)!important;max-width:100%;overflow-wrap:anywhere;text-transform:none}
+html[data-theme] body .fc-shell .ops-selector-option small{padding-right:0}
+html[data-theme] body .fc-shell .ops-selector-loading{color:var(--theme-text)!important;white-space:normal}
+html[data-theme] body .fc-shell .ops-selector-clear{flex:0 0 auto;color:var(--theme-muted)!important}
+html[data-theme] body .fc-shell .ops-selector-clear:hover{background:var(--theme-hover)!important;color:var(--theme-text)!important}
+html[data-theme] body #invoice-payment-verification{background:var(--theme-panel)!important;color:var(--theme-text)!important;border-color:var(--theme-border)!important;min-width:0;overflow-wrap:anywhere}
+@media(max-width:650px){
+ html[data-theme] body .fc-shell :is(.ops-payment-summary dl>div,.ops-transfer-detail-grid>div){display:grid;grid-template-columns:minmax(0,1fr);gap:3px}
+ html[data-theme] body .fc-shell :is(.ops-payment-summary dd,.ops-transfer-detail-grid strong){text-align:left;margin-top:0}
+ html[data-theme] body .fc-shell .ops-responsive-table td{min-width:0;gap:8px;flex-wrap:wrap}
+ html[data-theme] body .fc-shell .ops-responsive-table td:before{flex:0 1 38%;white-space:normal;overflow-wrap:anywhere}
+ html[data-theme] body .fc-shell .ops-responsive-table td>:is(a,span,strong,div){max-width:100%;min-width:0}
+ html[data-theme] body .fc-shell .ops-responsive-table .ops-approval-actions{justify-content:flex-end}
+}
 html[data-theme] body .ops-country-badge b{color:inherit!important}
 html[data-theme] body .customer-page-chip.active{background:var(--theme-button)!important;color:var(--theme-button-text)!important;border-color:var(--theme-button)!important}
+/* Financial review labels and the shared receipt guidance message. */
+html[data-theme] body .fc-shell :is(.fc-status,.fc-tag.high){background:var(--theme-amber-bg)!important;color:var(--theme-amber)!important;border-color:var(--theme-amber)!important}
+html[data-theme] body .fc-shell .fc-status.active{background:var(--theme-green-bg)!important;color:var(--theme-green)!important;border-color:var(--theme-green)!important}
+html[data-theme] body .fc-shell .fc-tag.critical{background:var(--theme-red-bg)!important;color:var(--theme-red)!important;border-color:var(--theme-red)!important}
+html[data-theme] body .fc-shell .fc-detail{background:var(--theme-border)!important}
+html[data-theme] body .fc-shell .fc-detail :is(dt,dd){background:var(--theme-panel)!important;color:var(--theme-text)!important;min-width:0;overflow-wrap:anywhere}
+html[data-theme] body .crm-wrapper>.mb-3>.alert-info{background:var(--theme-blue-bg)!important;color:var(--theme-blue)!important;border-color:var(--theme-blue)!important}
+html[data-theme] body .crm-wrapper>.mb-3>.alert-info :is(span,strong,small,a){color:inherit!important}
+/* Financial transaction screens use the shared workspace width. */
+html[data-theme] body .fc-shell,
+html[data-theme] body .fc-shell.ops-form-page{max-width:none!important}

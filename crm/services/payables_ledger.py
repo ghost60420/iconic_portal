@@ -1,3 +1,4 @@
+from crm.services.financial_references import reference_on_success
 from decimal import Decimal
 
 from django.db import transaction
@@ -137,6 +138,7 @@ def _post_allocation(*, event, bill, amount, allocation_date, source_key, actor)
     )
 
 
+@reference_on_success
 @transaction.atomic
 def approve_supplier_bill(bill, *, actor, rate_to_cad=None, rate_to_bdt=None):
     approver = _actor(actor)
@@ -231,6 +233,7 @@ def _payment_pairs(bills, amount):
     return pairs, remaining
 
 
+@reference_on_success
 @transaction.atomic
 def record_supplier_payment(
     *, supplier, amount, currency, payment_date, payment_account, reference, actor, bills=(),
@@ -319,6 +322,7 @@ def record_supplier_payment(
     }
 
 
+@reference_on_success
 @transaction.atomic
 def apply_supplier_credit(
     *, bill, amount, credit_date, reference, evidence_reference, actor, rate_to_cad=None, rate_to_bdt=None
@@ -380,6 +384,7 @@ def apply_supplier_credit(
     return event, allocation, journal
 
 
+@reference_on_success
 @transaction.atomic
 def record_supplier_refund(
     *, supplier, amount, currency, refund_date, payment_account, reference, evidence_reference, actor,

@@ -1621,3 +1621,53 @@ class FinancialAdjustmentRequest(FinancialAuditFields):
 def protect_submitted_adjustment_evidence(sender, instance, action, **kwargs):
     if action in {"pre_remove", "pre_clear"} and instance.state != FinancialAdjustmentRequest.STATE_DRAFT:
         raise ValidationError("Evidence on a submitted adjustment cannot be removed; reject and replace the request.")
+
+
+class FinancialReferenceSequence(models.Model):
+    """Permanent high-water marks for display identifiers, never ledger data."""
+    prefix = models.CharField(max_length=5)
+    year = models.PositiveSmallIntegerField()
+    last_value = models.PositiveBigIntegerField(default=0)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [models.UniqueConstraint(fields=("prefix", "year"), name="fin_ref_sequence_unique")]
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Financial reference counters must be retained; issued numbers cannot be reused.")
+
+
+class FinancialDisplayReference(models.Model):
+    """Immutable metadata; source deletion deliberately does not delete references.
+
+    A source has either one issued reference or an explicit alias to that same
+    business transaction. Source labels avoid ContentType lookups on GET pages.
+    """
+    source_model = models.CharField(max_length=80)
+    source_object_id = models.PositiveBigIntegerField()
+    reference = models.CharField(max_length=32, unique=True, null=True, blank=True)
+    canonical_reference = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT,
+                                            related_name="source_aliases")
+    reference_date = models.DateField()
+    date_basis = models.CharField(max_length=40)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        default_permissions = ()
+        constraints = [
+            models.UniqueConstraint(fields=("source_model", "source_object_id"), name="fin_ref_source_unique"),
+            models.CheckConstraint(condition=(models.Q(reference__isnull=False, canonical_reference__isnull=True)
+                | models.Q(reference__isnull=True, canonical_reference__isnull=False)), name="fin_ref_canonical_or_alias"),
+        ]
+
+    def save(self, *args, **kwargs):
+        if self.pk and type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError("Issued financial references and their aliases are immutable.")
+        if self.canonical_reference_id and not type(self).objects.filter(
+            pk=self.canonical_reference_id, canonical_reference__isnull=True, reference__isnull=False
+        ).exists():
+            raise ValidationError("A financial reference alias must point directly to an issued reference.")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Financial display references must be retained, including deleted drafts.")

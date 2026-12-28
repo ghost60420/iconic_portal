@@ -7375,6 +7375,8 @@ from .models_email_outbox import OutboundEmailLog
 from .models_email_config import EmailInboxConfig
 from .models_access import UserAccess
 from .models_financial_core import (
+    FinancialDisplayReference,
+    FinancialReferenceSequence,
     BankReconciliation,
     BankReconciliationMatch,
     BankStatementLine,

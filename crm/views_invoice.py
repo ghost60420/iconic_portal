@@ -5,6 +5,7 @@ import json
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
+from crm.services.financial_references import annotate_financial_reference
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, user_passes_test
@@ -376,7 +377,7 @@ def _invoice_total_cad_equivalent(inv: Invoice) -> dict | None:
 
 def _invoice_payment_history_context(inv: Invoice, user) -> dict:
     payment_history = inv._display_payment_rows if hasattr(inv, "_display_payment_rows") else list(
-        inv.payments.select_related("production_order", "accounting_entry", "created_by").order_by("-payment_date", "-id")
+        annotate_financial_reference(inv.payments.select_related("production_order", "accounting_entry", "created_by")).order_by("-payment_date", "-id")
     )
     payment_total = sum((_d(payment.amount) for payment in payment_history), Decimal("0"))
     legacy_paid_amount = _d(inv.paid_amount) - payment_total
@@ -2615,7 +2616,7 @@ def invoice_view(request, pk):
     from crm.models import FinanceOperation, FavoriteRecord, OrderLifecycle, Shipment
     from crm.services.platform_tools import display_rows_subquery, display_rows, remember_permitted_record
     from crm.services.workflow_visibility import workflow_relationship_annotations, workflow_display_annotations, attach_workflow_display, workflow_lifecycle_annotations, prepare_workflow_lifecycle
-    payment_rows = InvoicePayment.objects.filter(invoice_id=OuterRef("pk")).select_related("production_order", "accounting_entry", "created_by").order_by("-payment_date", "-id")
+    payment_rows = annotate_financial_reference(InvoicePayment.objects.filter(invoice_id=OuterRef("pk"))).select_related("production_order", "accounting_entry", "created_by").order_by("-payment_date", "-id")
     pending_rows = FinanceOperation.objects.filter(invoice_id=OuterRef("pk"), operation_type=FinanceOperation.TYPE_CUSTOMER_PAYMENT).exclude(state__in=[FinanceOperation.STATE_POSTED, FinanceOperation.STATE_REJECTED, FinanceOperation.STATE_REVERSED])
     lifecycle_rows = OrderLifecycle.objects.filter(
         Q(invoice_id=OuterRef("pk")) | Q(production_order_id=OuterRef("order_id")) |

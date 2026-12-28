@@ -7,7 +7,7 @@
   {% if messages %}{% for message in messages %}<div class="fc-alert {% if message.tags == 'error' %}bad{% elif message.tags == 'warning' %}warn{% else %}good{% endif %}">{{ message }}</div>{% endfor %}{% endif %}
 
   <div class="ops-toolbar">
-    <div style="min-width:0;max-width:100%"><h2 style="margin:0;overflow-wrap:anywhere">{{ operation.operation_number }}</h2><p class="ops-form-note">{{ operation.get_operation_type_display }}</p></div>
+    <div style="min-width:0;max-width:100%"><h2 style="margin:0;overflow-wrap:anywhere">{{ operation.display_reference|default:operation.operation_number }}</h2><p class="ops-form-note">{{ operation.get_operation_type_display }}</p><p class="ops-form-note">Original ID: {{ operation.operation_number }}</p></div>
     <span class="ops-state {{ operation.state|lower }}">{{ operation.finance_status_label }}</span>
   </div>
   {% include "crm/finance_operations/_page_guidance.html" with guidance_key="OPERATION_DETAIL" country_side=operation.side %}

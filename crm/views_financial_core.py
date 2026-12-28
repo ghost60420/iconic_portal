@@ -1,3 +1,4 @@
+from crm.services.financial_references import save_with_financial_reference, annotate_financial_reference
 from datetime import date, timedelta
 from decimal import Decimal
 from functools import wraps
@@ -223,7 +224,11 @@ def financial_general_ledger(request):
     start, end = _dates(request)
     filters = ReportFilters(start_date=start, end_date=end, side=_side(request))
     account_id = request.GET.get("account") or None
-    rows = general_ledger(filters, account_id=account_id)[:500]
+    rows = annotate_financial_reference(general_ledger(filters, account_id=account_id), source_model="crm.journalentry", source_key="journal_id")
+    query = (request.GET.get("q") or "").strip()
+    if query:
+        rows = rows.filter(Q(display_reference__icontains=query) | Q(journal__reference__icontains=query) | Q(journal__source_key__icontains=query))
+    rows = rows[:500]
     return render(
         request,
         "crm/financial_core/report.html",
@@ -364,6 +369,16 @@ def financial_budget_add(request):
     return redirect("financial_budget_actual")
 
 
+def _reference_filter(request, rows, *original_fields):
+    query = (request.GET.get("q") or "").strip()
+    if not query:
+        return rows
+    conditions = Q(display_reference__icontains=query)
+    for field in original_fields:
+        conditions |= Q(**{field + "__icontains": query})
+    return rows.filter(conditions)
+
+
 @require_http_methods(["GET", "POST"])
 @require_financial_permission("expense")
 @require_core_writes
@@ -389,7 +404,7 @@ def financial_expense_center(request):
             expense = form.save(commit=False)
             expense.created_by = request.user
             expense.modified_by = request.user
-            expense.save()
+            save_with_financial_reference(expense)
             _attach_document(
                 expense,
                 form.cleaned_data.get("supporting_document"),
@@ -399,9 +414,9 @@ def financial_expense_center(request):
             )
             messages.success(request, f"Draft expense {expense.expense_number} created.")
             return redirect("financial_expense_center")
-    expenses = scope_expenses_for_user(
-        ExpenseRecord.objects.select_related("vendor", "category", "department"), request.user
-    ).order_by("-expense_date", "-id")[:300]
+    expenses = _reference_filter(request, scope_expenses_for_user(
+        annotate_financial_reference(ExpenseRecord.objects.select_related("vendor", "category", "department")), request.user
+    ), "expense_number").order_by("-expense_date", "-id")[:300]
     return render(
         request,
         "crm/financial_core/operations.html",
@@ -469,7 +484,7 @@ def financial_supplier_center(request):
                 record.amount_cad = Decimal("0")
                 record.amount_bdt = Decimal("0")
                 record.created_by = record.modified_by = request.user
-                record.save()
+                save_with_financial_reference(record)
                 _attach_document(
                     record,
                     bill_form.cleaned_data.get("supporting_document"),
@@ -494,9 +509,9 @@ def financial_supplier_center(request):
                     return redirect("financial_supplier_center")
                 except (PayablesLedgerError, ValueError) as exc:
                     messages.error(request, str(exc))
-    bills = scope_supplier_bills_for_user(
-        SupplierBill.objects.select_related("supplier", "expense_account"), request.user
-    ).order_by("-bill_date", "-id")[:300]
+    bills = _reference_filter(request, scope_supplier_bills_for_user(
+        annotate_financial_reference(SupplierBill.objects.select_related("supplier", "expense_account")), request.user
+    ), "bill_number").order_by("-bill_date", "-id")[:300]
     return render(
         request,
         "crm/financial_core/operations.html",
@@ -696,11 +711,11 @@ def financial_production_costs(request):
     if request.method == "POST" and form.is_valid():
         record = form.save(commit=False)
         record.created_by = record.modified_by = request.user
-        record.save()
+        save_with_financial_reference(record)
         messages.success(request, "Production cost record saved as draft.")
         return redirect("financial_production_costs")
     records = scope_production_costs_for_user(
-        ProductionCostRecord.objects.select_related("production_order", "supplier", "supplier_bill", "expense"), request.user
+        annotate_financial_reference(ProductionCostRecord.objects.select_related("production_order", "supplier", "supplier_bill", "expense")), request.user
     ).order_by("-cost_date")[:300]
     return render(request, "crm/financial_core/operations.html", _common(request, operation="production_costs", title="Production Costs", form=form, records=records))
 
@@ -731,12 +746,12 @@ def financial_payroll(request):
     if request.method == "POST" and form.is_valid():
         batch = form.save(commit=False)
         batch.created_by = batch.modified_by = request.user
-        batch.save()
+        save_with_financial_reference(batch)
         messages.success(request, "Payroll batch created.")
         return redirect("financial_payroll")
-    records = scope_payroll_for_user(PayrollBatch.objects.select_related("department", "approved_by").prefetch_related(
+    records = _reference_filter(request, scope_payroll_for_user(annotate_financial_reference(PayrollBatch.objects.all()).select_related("department", "approved_by").prefetch_related(
         "private_lines__employee", "private_lines__department"
-    ), request.user).order_by("-period_end")[:100]
+    ), request.user), "reference").order_by("-period_end")[:100]
     return render(
         request,
         "crm/financial_core/operations.html",
