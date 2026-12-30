@@ -122,6 +122,7 @@ class ReadOnlyRoleMiddleware:
                 "lead_iconic_ai_brain_email_draft", "ai_operations_assistant", "financial_exception_detail",
                 "finance_operations_center", "finance_operation_create", "finance_operation_detail",
                 "financial_expense_center", "financial_supplier_center", "financial_payroll", "financial_general_ledger",
+                "accounting_entry_list", "accounting_list_export_csv", "accounting_list_export_excel",
                 "finance_operation_review", "finance_operation_post", "finance_posting_preview", "finance_approval_center", "finance_today_activity", "invoice_add", "invoice_add_ca", "invoice_add_bd",
                 "main_dashboard", "ceo_dashboard", "production_detail", "lead_detail", "customer_detail", "cost_sheet_detail",
             }:

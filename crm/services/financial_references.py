@@ -9,6 +9,7 @@ from calendar import monthrange
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import date
+from decimal import Decimal
 from functools import wraps
 import time
 
@@ -198,13 +199,81 @@ def _assign(source, canonical=None, seen=None):
         return None
     if not isinstance(day, date):
         raise ValidationError("A verified record date is required for the display reference year.")
+    return _allocate_reference(source, prefix, day, basis)
+
+
+def _allocate_reference(source, prefix, day, basis):
+    """Caller owns the atomic metadata transaction; never saves the source."""
+    db = source._state.db or "default"
     counter, _ = FinancialReferenceSequence.objects.using(db).get_or_create(prefix=prefix, year=day.year)
     # SQL increment is atomic on SQLite as well as row-locking databases.
     # select_for_update() alone does not protect SQLite counters.
     FinancialReferenceSequence.objects.using(db).filter(pk=counter.pk).update(last_value=F("last_value") + 1)
     counter.refresh_from_db(using=db, fields=["last_value"])
-    return FinancialDisplayReference.objects.using(db).create(**identity,
+    return FinancialDisplayReference.objects.using(db).create(**_identity(source),
         reference=f"{prefix}-{day.year:04d}-{counter.last_value:05d}", reference_date=day, date_basis=basis)
+
+
+def assign_approved_legacy_transfer_pair(sending_id, receiving_id, *, approved_source_ids,
+                                       expected_reference, expected_date, using="default"):
+    """Explicit operator-only mapping of an evidenced, CEO-approved legacy pair.
+
+    Not called by GET, normal backfill or financial posting. The approved batch
+    manifest is retained with recovery evidence. Only reference metadata changes.
+    Original transfer references, dates, values and audits remain untouched.
+    """
+    from crm.models import AccountingEntry, AccountingEntryAudit
+    ids = {sending_id, receiving_id}
+    if len(ids) != 2 or not ids.issubset(set(approved_source_ids)):
+        raise ValidationError("Both distinct source IDs require explicit CEO approval.")
+    if not expected_reference or not isinstance(expected_date, date):
+        raise ValidationError("A verified original reference and date are required.")
+    nested = connections[using].in_atomic_block
+    for attempt in range(8):
+        try:
+            with transaction.atomic(using=using):
+                legs = list(AccountingEntry.objects.using(using).select_for_update()
+                            .filter(transfer_ref=expected_reference).order_by("pk"))
+                by_id = {row.pk: row for row in legs}
+                if len(legs) != 2 or set(by_id) != ids:
+                    raise ValidationError("The original reference must identify exactly the approved two legs.")
+                sending, receiving = by_id[sending_id], by_id[receiving_id]
+                for row, side, direction, currency in ((sending, "CA", "OUT", "CAD"),
+                                                       (receiving, "BD", "IN", "BDT")):
+                    if (row.side, row.direction, row.currency, row.main_type, row.date) != (
+                            side, direction, currency, "TRANSFER", expected_date):
+                        raise ValidationError("Transfer identity or date differs from the approved evidence.")
+                if (sending.created_by_id != receiving.created_by_id or sending.amount_original <= 0
+                        or receiving.amount_original <= 0 or sending.rate_to_bdt <= 0
+                        or (sending.amount_original * sending.rate_to_bdt).quantize(Decimal("0.01")) != receiving.amount_original
+                        or sending.amount_bdt != receiving.amount_original
+                        or receiving.amount_cad != sending.amount_original):
+                    raise ValidationError("Transfer currency legs do not match the reviewed evidence.")
+                creates = list(AccountingEntryAudit.objects.using(using).filter(
+                    entry_id__in=ids, action="CREATE").values("entry_id", "after_data"))
+                if any(not any(a["entry_id"] == pk and (a["after_data"] or {}).get("transfer_ref") == expected_reference
+                               for a in creates) for pk in ids):
+                    raise ValidationError("Both original CREATE audits must corroborate the transfer reference.")
+                existing = list(FinancialDisplayReference.objects.using(using).select_related("canonical_reference")
+                                .filter(source_model="crm.accountingentry", source_object_id__in=ids))
+                if existing:
+                    roots = {_root(row).pk for row in existing}
+                    root = _root(existing[0])
+                    if (len(existing) != 2 or len(roots) != 1 or root.source_model != "crm.accountingentry"
+                            or root.source_object_id != sending_id or root.reference_date != expected_date
+                            or not root.reference.startswith(f"TRF-{expected_date.year:04d}-")):
+                        raise ValidationError("Existing issued references conflict with the approved pair.")
+                    return root
+                if any(_explicit_parent(row) is not None for row in legs):
+                    raise ValidationError("A typed financial source now exists; review its existing reference first.")
+                root = _allocate_reference(sending, "TRF", expected_date, "ceo_approved_legacy_pair")
+                bind_financial_sources(root, receiving)
+                return root
+        except (OperationalError, IntegrityError) as error:
+            locked = isinstance(error, OperationalError) and ("locked" in str(error).lower() or "busy" in str(error).lower())
+            if nested or attempt == 7 or not (locked or isinstance(error, IntegrityError)):
+                raise
+            time.sleep(.015 * (attempt + 1))
 
 
 def ensure_financial_reference(source, *, canonical=None):

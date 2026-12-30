@@ -375,7 +375,7 @@
 
           <div class="col-sm-2">
             <label class="form-label mb-1" style="color:#ffffff; font-weight:900;">Search</label>
-            <input type="text" name="q" value="{{ filter_q }}" class="form-control form-control-sm acct-input" placeholder="order, note, desc">
+            <input type="text" name="q" value="{{ filter_q }}" class="form-control form-control-sm acct-input" placeholder="reference, order, note">
           </div>
 
           <div class="col-sm-2 d-flex gap-2">
@@ -464,7 +464,11 @@
                 </td>
 
                 <td class="nowrap">{{ e.sub_type|default:"" }}</td>
-                <td class="descWrap">{{ e.description|default:"" }}</td>
+                <td class="descWrap">
+                  {% if e.display_reference %}<strong>{{ e.display_reference }}</strong><br>{% endif %}
+                  {{ e.description|default:"" }}
+                  {% if e.transfer_ref %}<div class="acct-small">Original reference: {{ e.transfer_ref }}</div>{% endif %}
+                </td>
 
                 <td class="nowrap">{{ e.currency|default:"" }}</td>
 

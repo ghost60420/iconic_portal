@@ -53,6 +53,7 @@ from .models import (
     Product,
     ProductionOrder,
 )
+from .services.financial_references import annotate_financial_reference
 from .services.historical_dates import (
     INVOICE_REPORTING_DATE_ALIAS,
     apply_invoice_reporting_date_filter,
@@ -259,7 +260,7 @@ def _save_attachments(entry, request, user, field_name="attachments") -> int:
 # EXPORT HELPERS
 # --------------------
 def _entries_queryset_from_request(request, force_side=None):
-    qs = scope_by_financial_side(AccountingEntry.objects.all(), request.user).select_related(
+    qs = annotate_financial_reference(scope_by_financial_side(AccountingEntry.objects.all(), request.user)).select_related(
         "customer", "opportunity", "production_order", "shipment", "created_by"
     )
 
@@ -291,6 +292,7 @@ def _entries_queryset_from_request(request, force_side=None):
             | Q(sub_type__icontains=q)
             | Q(internal_note__icontains=q)
             | Q(transfer_ref__icontains=q)
+            | Q(display_reference__icontains=q)
         )
 
     return qs.order_by("-date", "-id")
@@ -3429,7 +3431,7 @@ def accounting_entry_list(request):
     filter_q = (request.GET.get("q") or "").strip()
 
     qs = (
-        AccountingEntry.objects.all()
+        annotate_financial_reference(scope_by_financial_side(AccountingEntry.objects.all(), request.user))
         .prefetch_related("attachments")
         .select_related("production_order", "shipment")
         .order_by("-date", "-id")
@@ -3451,11 +3453,36 @@ def accounting_entry_list(request):
             | Q(sub_type__icontains=filter_q)
             | Q(main_type__icontains=filter_q)
             | Q(transfer_ref__icontains=filter_q)
+            | Q(display_reference__icontains=filter_q)
             | ProductionOrder.identifier_search_query(filter_q, "production_order__order_code")
         )
 
-    entries = list(qs[:500])
-    cad_to_bdt = _bs_latest_cad_to_bdt()
+    # Batch the same scoped rows, totals projection and latest rate; calculations
+    # below remain unchanged. Reuse the established SQLite display loader.
+    from django.contrib.auth import get_user_model
+    from django.db import connection
+    from django.db.models import prefetch_related_objects
+    from crm.services.platform_tools import display_rows_subquery, display_rows, display_values
+    total_fields = ("side", "direction", "main_type", "amount_cad", "amount_bdt",
+                    "amount_original", "currency", "rate_to_cad", "rate_to_bdt")
+    totals_qs = qs.values(*total_fields)
+    if connection.vendor == "sqlite":
+        entry_qs = qs.prefetch_related(None)[:500]
+        rate_qs = ExchangeRate.objects.order_by("-updated_at")[:1]
+        packed = get_user_model().objects.filter(pk=request.user.pk).annotate(
+            _legacy_rows=display_rows_subquery(entry_qs),
+            _legacy_totals=display_rows_subquery(totals_qs, values=total_fields),
+            _legacy_rate=display_rows_subquery(rate_qs),
+        ).get()
+        entries = display_rows(packed._legacy_rows, AccountingEntry, annotations=qs.query.annotations)
+        prefetch_related_objects(entries, "attachments")
+        rates = display_rows(packed._legacy_rate, ExchangeRate)
+        cad_to_bdt = (rates[0].cad_to_bdt if rates else None) or Decimal("0")
+        total_rows = display_values(packed._legacy_totals, totals_qs)
+    else:
+        entries = list(qs[:500])
+        cad_to_bdt = _bs_latest_cad_to_bdt()
+        total_rows = totals_qs.iterator(chunk_size=2000)
     for entry in entries:
         entry.display_amount_cad = _pl_amount_cad(entry, cad_to_bdt)
         try:
@@ -3476,18 +3503,7 @@ def accounting_entry_list(request):
     total_bd_out = Decimal("0")
     cogs_cad = Decimal("0")
 
-    totals_qs = qs.values(
-        "side",
-        "direction",
-        "main_type",
-        "amount_cad",
-        "amount_bdt",
-        "amount_original",
-        "currency",
-        "rate_to_cad",
-        "rate_to_bdt",
-    )
-    for row in totals_qs.iterator(chunk_size=2000):
+    for row in total_rows:
         side = (row.get("side") or "").upper().strip()
         direction = (row.get("direction") or "").upper().strip()
         main_type = (row.get("main_type") or "").upper().strip()
