@@ -3461,7 +3461,9 @@ def accounting_entry_list(request):
     # below remain unchanged. Reuse the established SQLite display loader.
     from django.contrib.auth import get_user_model
     from django.db import connection
-    from django.db.models import prefetch_related_objects
+    from django.db.models import Exists, prefetch_related_objects
+    from django.db.models.functions import Lower, Trim
+    from django.contrib.auth.models import Group
     from crm.services.platform_tools import display_rows_subquery, display_rows, display_values
     total_fields = ("side", "direction", "main_type", "amount_cad", "amount_bdt",
                     "amount_original", "currency", "rate_to_cad", "rate_to_bdt")
@@ -3469,17 +3471,22 @@ def accounting_entry_list(request):
     if connection.vendor == "sqlite":
         entry_qs = qs.prefetch_related(None)[:500]
         rate_qs = ExchangeRate.objects.order_by("-updated_at")[:1]
+        canada_groups = Group.objects.filter(user=request.user).annotate(
+            normalized_name=Lower(Trim("name"))).filter(normalized_name__in=("ca", "canada"))
         packed = get_user_model().objects.filter(pk=request.user.pk).annotate(
+            _legacy_canada_member=Exists(canada_groups),
             _legacy_rows=display_rows_subquery(entry_qs),
             _legacy_totals=display_rows_subquery(totals_qs, values=total_fields),
             _legacy_rate=display_rows_subquery(rate_qs),
         ).get()
+        canada_member = request.user.is_superuser or packed._legacy_canada_member
         entries = display_rows(packed._legacy_rows, AccountingEntry, annotations=qs.query.annotations)
         prefetch_related_objects(entries, "attachments")
         rates = display_rows(packed._legacy_rate, ExchangeRate)
         cad_to_bdt = (rates[0].cad_to_bdt if rates else None) or Decimal("0")
         total_rows = display_values(packed._legacy_totals, totals_qs)
     else:
+        canada_member = request.user.is_superuser or any((g.name or "").strip().lower() in ("ca", "canada") for g in request.user.groups.all())
         entries = list(qs[:500])
         cad_to_bdt = _bs_latest_cad_to_bdt()
         total_rows = totals_qs.iterator(chunk_size=2000)
@@ -3562,6 +3569,7 @@ def accounting_entry_list(request):
         "crm/accounting_list.html",
         {
             "entries": entries,
+            "legacy_canada_group": canada_member,
             "filter_year": filter_year,
             "filter_month": filter_month,
             "filter_side": filter_side,

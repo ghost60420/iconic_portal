@@ -204,7 +204,7 @@
         {% if request.user.is_superuser %}
           <a href="{% url 'accounting_entry_add_ca' %}" class="pill pill-gold">Add Canada entry</a>
         {% else %}
-          {% if request.user|in_group:"CA" or request.user|in_group:"Canada" %}
+          {% if legacy_canada_group %}
             <a href="{% url 'accounting_entry_add_ca' %}" class="pill pill-gold">Add entry</a>
           {% endif %}
         {% endif %}
@@ -413,7 +413,7 @@
               <th class="text-end nowrap">BDT</th>
               <th class="nowrap">Order</th>
               <th class="nowrap">Files</th>
-              {% if request.user|in_group:"CA" or request.user|in_group:"Canada" or request.user.is_superuser %}
+              {% if legacy_canada_group or request.user.is_superuser %}
                 <th class="nowrap">Edit</th>
               {% endif %}
               {% if request.user.is_superuser %}
@@ -513,7 +513,7 @@
                   {% endif %}
                 </td>
 
-                {% if request.user|in_group:"CA" or request.user|in_group:"Canada" or request.user.is_superuser %}
+                {% if legacy_canada_group or request.user.is_superuser %}
                   <td class="nowrap">
                     <a href="{% url 'accounting_entry_edit' e.pk %}" class="btn btn-outline-light btn-sm rounded-pill" style="font-weight:900;">
                       Edit
@@ -538,7 +538,7 @@
           {% else %}
             <tr>
               <td
-                colspan="{% if request.user.is_superuser %}14{% elif request.user|in_group:'CA' or request.user|in_group:'Canada' %}13{% else %}12{% endif %}"
+                colspan="{% if request.user.is_superuser %}14{% elif legacy_canada_group %}13{% else %}12{% endif %}"
                 class="text-center py-3"
                 style="color:var(--muted); font-weight:800;"
               >
@@ -554,7 +554,7 @@
               <td class="text-end nowrap" style="color:var(--text);">{{ net_cad|finance_money:"CAD" }}</td>
               <td class="text-end nowrap" style="color:var(--text);">{{ net_bdt|finance_money:"BDT" }}</td>
               <td
-                colspan="{% if request.user.is_superuser %}4{% elif request.user|in_group:'CA' or request.user|in_group:'Canada' %}3{% else %}2{% endif %}"
+                colspan="{% if request.user.is_superuser %}4{% elif legacy_canada_group %}3{% else %}2{% endif %}"
                 style="color:var(--muted); font-weight:800;"
               >
                 Money in minus money out.

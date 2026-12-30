@@ -127,6 +127,20 @@ class LegacyReferenceSearchTests(TestCase):
                 self.assertEqual(counts, baseline)
         print('LEGACY_REFERENCE_SEARCH_PERFORMANCE', json.dumps(results))
 
+    def test_country_group_controls_keep_existing_semantics_without_repeated_reads(self):
+        user = self.users['bd_finance']
+        self.client.force_login(user)
+        for group_name, permitted in ((None, False), ('  Canada  ', True)):
+            if group_name:
+                user.groups.add(Group.objects.get_or_create(name=group_name)[0])
+            cache.clear()
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get(reverse('accounting_entry_list'), {'q': self.reference})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.context['legacy_canada_group'], permitted)
+            self.assertLessEqual(len(queries), 6)
+            self.assertEqual({e.pk for e in response.context['entries']}, {self.bd.pk})
+
     def test_totals_cover_rows_beyond_visible_limit_and_attachments_remain_available(self):
         self.client.force_login(self.ceo)
         for i in range(500):
