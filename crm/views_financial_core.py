@@ -1324,6 +1324,7 @@ def opening_balance_setup_context_view(request):
         ACCOUNTING_START, OPENING_CLOSING_DATE,
         opening_checklist, set_opening_applicability, submit_opening_setup,
         opening_full_reconciliation, opening_history_preview, opening_funding_preview,
+        financial_year_readiness,
     )
     from crm.services.financial_permissions import has_final_finance_approval_authority
     from crm.services.platform_tools import display_rows_subquery, display_rows
@@ -1405,9 +1406,14 @@ def opening_balance_setup_context_view(request):
                 action_error = str(exc)
     # Existing display-subquery pattern batches dropdowns; no per-party lookups.
     choices = {name: field for name,field in form.fields.items() if isinstance(field, forms.ModelChoiceField)}
+    from crm.models import FinancialPeriod
+    periods_query = FinancialPeriod.objects.filter(side__in=('', *accessible_financial_sides(request.user)),
+        start_date__lte=ACCOUNTING_START.replace(month=12, day=31), end_date__gte=ACCOUNTING_START)
     loaded = get_user_model().objects.filter(pk=request.user.pk).annotate(**{
         '_opening_'+name: display_rows_subquery(field.queryset) for name,field in choices.items()
-    }).first()
+    }, _opening_periods=display_rows_subquery(periods_query)).first()
+    period_rows = [dict(side=p.side, start_date=p.start_date, end_date=p.end_date, state=p.state)
+        for p in display_rows(loaded._opening_periods, FinancialPeriod)]
     bank_rows = []
     for name,field in choices.items():
         rows = display_rows(getattr(loaded, '_opening_'+name), field.queryset.model)
@@ -1425,6 +1431,7 @@ def opening_balance_setup_context_view(request):
         opening_form=form, opening_selected=selected, opening_page=page, opening_documents=documents, opening_action_error=action_error,
         opening_issues=opening_setup_issues(selected) if selected else [],
         preparation_checklist=checklist,
+        year_readiness=financial_year_readiness(request.user, checklist, period_rows),
         accounting_start=ACCOUNTING_START, closing_date=OPENING_CLOSING_DATE,
         can_verify_opening=ROLE_FINANCE in operations_role_names(request.user) and not has_final_finance_approval_authority(request.user),
         can_approve_opening=has_final_finance_approval_authority(request.user),

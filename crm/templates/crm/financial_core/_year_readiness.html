@@ -1,0 +1,15 @@
+<section class="ob-panel" id="financial-year-readiness" aria-labelledby="year-readiness-title">
+<div class="ob-section-head"><h2 id="year-readiness-title">2027 management readiness</h2><span class="ob-status ob-status--neutral">Financial activation disabled</span></div>
+<p>{% if year_readiness.year_recognized %}The 2027 accounting start date has arrived.{% else %}January 1, 2027 will be recognized from the transaction date without a year-end switch.{% endif %} The date does not approve balances, activate accounts or release restricted posting.</p>
+<dl class="fc-kv"><dt>Calendar preparation</dt><dd>{% for row in year_readiness.calendar_rows %}{{ row.side }}: {{ row.ready }}/12 months configured{% if row.closed %}; {{ row.closed }} closed/locked (preserved){% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}{% if not year_readiness.calendar_ready %} — attention required{% endif %}</dd>
+<dt>Saved drafts</dt><dd>{{ year_readiness.drafts }} — drafts are not verified balances</dd>
+<dt>Missing balances</dt><dd>{{ year_readiness.missing_balances }} checklist items; blank amounts are not zero</dd>
+<dt>Required documents</dt><dd>{{ year_readiness.missing_documents }} items still need evidence</dd>
+<dt>Accountant verification</dt><dd>{{ preparation_checklist.verified }}/{{ preparation_checklist.total }} required items</dd>
+<dt>CEO preparation approval</dt><dd>{{ preparation_checklist.approved }}/{{ preparation_checklist.total }} required items; separate activation approval remains required</dd>
+<dt>Account mapping</dt><dd>{% if year_readiness.mappings_missing %}{{ year_readiness.mappings_missing }} missing configurations.{% else %}Required bank/cash configurations present.{% endif %} Accountant confirmation and verified closing statements are still required before activation.</dd></dl>
+<details class="ob-advanced"><summary>What still needs management action after closing</summary>
+<p>Provide December 31 statements, signed cash counts, customer and supplier schedules, unpaid salaries, asset and liability schedules, owner balances and supporting exchange rates. Complete the blank drafts below. Do not copy recorded invoices or bills into a second balance.</p>
+<p>In step 8, reconcile existing sources, missing evidence and funding exceptions. Keep January transactions in their normal workflows and actual dates; reconcile them against the opening schedules later without reposting them. The 76 unresolved legacy references remain pending classification.</p>
+<p>An independent accountant must confirm closing figures, reconciliations, mappings and intercompany treatment. Separate written CEO approval and a verified recovery checkpoint are required for final activation. No automatic adjustments or historical corrections are made.</p>
+</details></section>

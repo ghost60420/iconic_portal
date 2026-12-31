@@ -598,6 +598,34 @@ def opening_checklist(actor, banks):
         not_applicable=len(rows)-len(required), progress=round(100*ready/len(required)) if required else 0)
 
 
+def financial_year_readiness(actor, checklist, periods=None):
+    """Reuse authorized checklist and prefetched periods; no per-item queries."""
+    from calendar import monthrange
+    from crm.models import FinancialPeriod
+    from crm.services.financial_permissions import accessible_financial_sides
+    sides = sorted(accessible_financial_sides(actor))
+    if periods is None:
+        periods = list(FinancialPeriod.objects.filter(side__in=('', *sides),
+            start_date__lte=date(2027,12,31), end_date__gte=ACCOUNTING_START).values('side','start_date','end_date','state'))
+    calendar_rows = []
+    for side in sides:
+        ready = closed = 0
+        for month in range(1,13):
+            start, end = date(2027,month,1), date(2027,month,monthrange(2027,month)[1])
+            matches = [p for p in periods if p['side'] in ('',side) and p['start_date'] <= end and p['end_date'] >= start]
+            if len(matches) == 1 and (matches[0]['side'],matches[0]['start_date'],matches[0]['end_date']) == (side,start,end):
+                ready += 1
+                closed += matches[0]['state'] != FinancialPeriod.STATE_OPEN
+        calendar_rows.append(dict(side=side, ready=ready, closed=closed, complete=ready==12))
+    required = [r for r in checklist['rows'] if not r['not_applicable']]
+    return dict(calendar_rows=calendar_rows, calendar_ready=all(r['complete'] for r in calendar_rows),
+        drafts=sum(r['records'] for r in required),
+        missing_balances=sum(not r['records'] or bool(r['missing_amounts']) for r in required),
+        missing_documents=sum(r['evidenced_records'] < max(r['records'],1) for r in required),
+        mappings_missing=sum(r['mapping_missing'] for r in required),
+        year_recognized=timezone.localdate() >= ACCOUNTING_START)
+
+
 @transaction.atomic
 def set_opening_applicability(*, actor, side, item, not_applicable, reason, version):
     from crm.services.financial_journal import _audit as audit

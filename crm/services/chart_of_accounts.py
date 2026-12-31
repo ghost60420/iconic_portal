@@ -428,3 +428,55 @@ def prepare_step9_financial_setup(*, actor, dry_run=True):
     return {'ledger_accounts_added':added_accounts, 'inactive_instruments_added':added_instruments,
             'categories_added':added_categories, 'existing_records_remapped':0,
             'accounts_activated':0, 'opening_journals':0, 'start_date':'2027-01-01'}
+
+
+@transaction.atomic
+def prepare_2027_readiness(*, actor, dry_run=True):
+    """Idempotent preparation in existing models; no balances, activation or posting."""
+    from calendar import monthrange, month_name
+    from datetime import date
+    from uuid import uuid5, NAMESPACE_URL
+    from crm.models import FinancialPeriod, FinancialAdjustmentRequest
+    from crm.services.financial_adjustments import opening_checklist, save_opening_setup
+    from crm.services.financial_journal import _audit
+    from crm.services.financial_permissions import accessible_financial_sides, has_final_finance_approval_authority
+    if not actor or not actor.is_active or not has_final_finance_approval_authority(actor) or set(accessible_financial_sides(actor)) != {'CA', 'BD'}:
+        raise ChartOfAccountsError('Existing CEO authority for both countries is required.')
+    result = prepare_step9_financial_setup(actor=actor, dry_run=False)
+    # Lock the established chart to serialize this rare setup operation. Never reopen periods.
+    list(FinancialAccount.objects.select_for_update().values_list('pk', flat=True))
+    periods = list(FinancialPeriod.objects.select_for_update().filter(
+        start_date__lte=date(2027,12,31), end_date__gte=date(2027,1,1)))
+    added_periods = 0
+    for side, country in (('CA', 'Canada'), ('BD', 'Bangladesh')):
+        for month in range(1,13):
+            start, end = date(2027,month,1), date(2027,month,monthrange(2027,month)[1])
+            overlapping = [p for p in periods if p.side in ('',side) and p.start_date <= end and p.end_date >= start]
+            if overlapping:
+                if len(overlapping) != 1 or (overlapping[0].start_date, overlapping[0].end_date, overlapping[0].side) != (start,end,side):
+                    raise ChartOfAccountsError(f'{country} {month_name[month]} 2027 overlaps existing periods; no period was changed.')
+                continue
+            period = FinancialPeriod(name=f'{month_name[month]} 2027 — {country}', start_date=start, end_date=end,
+                side=side, state=FinancialPeriod.STATE_OPEN, created_by=actor, modified_by=actor)
+            period.full_clean(); period.save(); added_periods += 1
+            _audit(period, 'CREATED', actor, reason='Approved 2027 calendar preparation; restricted accounting remains disabled.',
+                source_reference='CEO-2027-READINESS', after={'start_date':str(start),'end_date':str(end),'side':side})
+    banks = list(CashBankAccount.objects.select_related('gl_account'))
+    checklist = opening_checklist(actor, banks)
+    added_drafts = 0
+    for row in checklist['rows']:
+        if row['records'] or row['not_applicable']:
+            continue
+        token = uuid5(NAMESPACE_URL, f'iconic:opening-readiness:2027:{row["side"]}:{row["key"]}')
+        # A rejected or subsequently edited preparation must not be silently recreated.
+        if FinancialAdjustmentRequest.objects.filter(request_id='OPEN9-'+token.hex).exists():
+            continue
+        save_opening_setup(actor=actor, data=dict(balance_kind=row['kind'], side=row['side'], currency=row['currency'],
+            closing_date='2026-12-31', balance_status='MISSING', draft_token=str(token), bank_account=row['bank_id'] or '',
+            notes=f'2027 readiness: {row["title"]}. Amount and source evidence not provided. Complete this draft from verified closing records; reconcile existing transactions first.'))
+        added_drafts += 1
+    result.update(periods_added=added_periods, missing_amount_drafts_added=added_drafts,
+                  historical_values_changed=0, journals_created=0, activation='DISABLED')
+    if dry_run:
+        transaction.set_rollback(True)
+    return result
